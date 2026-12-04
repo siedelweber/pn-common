@@ -1,0 +1,25 @@
+namespace = "org.peer-network.pn-common.linter.owners"
+version = [1, 0, 0]
+root_owner = "PNCOMMON"
+
+owners = ["PNCOMMON", "CLICOMMON", "TESTKIT", "PEERNETWORK"]
+imports = [{ owner = "PEERNETWORK", registry = ".linter/imports/peer-network.toml" }]
+partitions = [
+  { name = "root", owner = "PNCOMMON", pattern = '( %s".gitignore" / %s"AGENTS.md" / %s"Cargo.toml" / %s"Cargo.lock" / %s"CONTRIBUTING.md" / %s"README.md" / %s"LICENSE-CODE" / %s"LICENSE-DOCS" / %s"rust-toolchain.toml" / %s"rustfmt.toml" / %s"clippy.toml" )' },
+  { name = "declarations", owner = "PNCOMMON", pattern = '%s".linter/" *VCHAR' },
+  { name = "records", owner = "PNCOMMON", pattern = '%s"adr/" *VCHAR' },
+  { name = "documents", owner = "PNCOMMON", pattern = '%s"docs/" *VCHAR' },
+  { name = "gate", owner = "PNCOMMON", pattern = '%s"ci/" *VCHAR' },
+  { name = "cli-common", owner = "CLICOMMON", pattern = '%s"packages/cli-common/" *VCHAR' },
+  { name = "environment-context", owner = "CLICOMMON", pattern = '%s"packages/environment-context/" *VCHAR' },
+  { name = "testkit", owner = "TESTKIT", pattern = '%s"packages/testkit/" *VCHAR' },
+]
+may_cite = [
+  { owner = "PNCOMMON", target = "PEERNETWORK" },
+  { owner = "CLICOMMON", target = "PEERNETWORK" },
+  { owner = "TESTKIT", target = "PEERNETWORK" },
+  { owner = "PNCOMMON", target = "CLICOMMON" },
+  { owner = "PNCOMMON", target = "TESTKIT" },
+  { owner = "CLICOMMON", target = "PNCOMMON" },
+  { owner = "TESTKIT", target = "PNCOMMON" },
+]

@@ -1,0 +1,107 @@
+namespace = "class.linter.lists"
+version = [1, 0, 0]
+
+[PNCOMMON."labels.citations-import-form"]
+allowances = []
+
+[PNCOMMON."labels.citations-imported-resolve"]
+allowances = []
+
+[PNCOMMON."labels.citations-layer-conform"]
+allowances = []
+
+[PNCOMMON."labels.citations-local-resolve"]
+allowances = []
+
+[PNCOMMON."labels.generated-regions-conform"]
+allowances = []
+
+[PNCOMMON."labels.heads-conform"]
+allowances = []
+
+[PNCOMMON."labels.mints-kind-conform"]
+allowances = []
+
+[PNCOMMON."labels.mints-unique"]
+allowances = []
+
+[PNCOMMON."labels.mints-well-formed"]
+allowances = []
+
+[PNCOMMON."labels.outlines-conform"]
+allowances = []
+
+[PNCOMMON."owners.reach-conform"]
+allowances = []
+
+[PNCOMMON."owners.crate-names-conform"]
+allowances = []
+
+[PNCOMMON."profile.tests-conform"]
+allowances = []
+
+[CLICOMMON."labels.citations-import-form"]
+allowances = []
+
+[CLICOMMON."labels.citations-imported-resolve"]
+allowances = []
+
+[CLICOMMON."labels.citations-layer-conform"]
+allowances = []
+
+[CLICOMMON."labels.citations-local-resolve"]
+allowances = []
+
+[CLICOMMON."labels.generated-regions-conform"]
+allowances = []
+
+[CLICOMMON."labels.heads-conform"]
+allowances = []
+
+[CLICOMMON."labels.mints-kind-conform"]
+allowances = []
+
+[CLICOMMON."labels.mints-unique"]
+allowances = []
+
+[CLICOMMON."labels.mints-well-formed"]
+allowances = []
+
+[CLICOMMON."labels.outlines-conform"]
+allowances = []
+
+[CLICOMMON."profile.tests-conform"]
+allowances = []
+
+[TESTKIT."labels.citations-import-form"]
+allowances = []
+
+[TESTKIT."labels.citations-imported-resolve"]
+allowances = []
+
+[TESTKIT."labels.citations-layer-conform"]
+allowances = []
+
+[TESTKIT."labels.citations-local-resolve"]
+allowances = []
+
+[TESTKIT."labels.generated-regions-conform"]
+allowances = []
+
+[TESTKIT."labels.heads-conform"]
+allowances = []
+
+[TESTKIT."labels.mints-kind-conform"]
+allowances = []
+
+[TESTKIT."labels.mints-unique"]
+allowances = []
+
+[TESTKIT."labels.mints-well-formed"]
+allowances = []
+
+[TESTKIT."labels.outlines-conform"]
+allowances = []
+
+[TESTKIT."profile.tests-conform"]
+allowances = []

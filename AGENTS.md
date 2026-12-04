@@ -1,0 +1,3 @@
+# Agents · `guide:foundation:agents`
+
+**Insight (The kind is the thinking)** · `intuit:foundation:kind-is-the-thinking` The registry offers many kinds so a writer has to decide what a statement is doing. A rule, definition, premise, observation, hope and open choice ask different things of a reader. Choose the kind that matches the claim, then connect it to its reasons, consequences, examples and limits. If swapping its kind with a neighbouring paragraph changes nothing, the statement needs more thought. Breadth of kinds is evidence of that care only when each choice fits; it is never a quota (`[PEERNETWORK-sig:kinds:registry-data]`), (`crit:practice:kind-fit`).
