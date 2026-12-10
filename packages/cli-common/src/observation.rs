@@ -1260,14 +1260,21 @@ pub enum OperationKind {
     Epoch,
     /// Shared act commitment and opening comparisons.
     ActProfile,
-    /// Locked secret mapping acquisition.
-    SecretHome,
-    /// Borrowed credential primitive accounting.
-    CredentialDerivation,
+    /// Wallet-owned locked secret mapping acquisition.
+    WalletSecretMemory,
+    /// Wallet-owned borrowed credential primitive accounting.
+    WalletCredentialDerivation,
     /// Terminal credential generation and delivery.
     CredentialGenerator,
 }
 impl OperationKind {
+    fn wallet_claim(label: &str) -> Option<Self> {
+        match label {
+            "spec:wdguide:memory-observation" => Some(Self::WalletSecretMemory),
+            "spec:wdguide:derivation-observation" => Some(Self::WalletCredentialDerivation),
+            _ => None,
+        }
+    }
     const fn stem(self) -> &'static str {
         match self {
             Self::Command => STEMS[0],
@@ -1284,8 +1291,8 @@ impl OperationKind {
             Self::Fixtures => "fixtures__peernetwork__amend__storage__fixture_replay_interface",
             Self::Epoch => "epoch__peernetwork__sig__design__epoch",
             Self::ActProfile => "actprofile__peernetwork__amend__decomposition__act_profile",
-            Self::SecretHome => "secrethome__peernetwork__amend__crypto__secret_home",
-            Self::CredentialDerivation => "derivation__peernetwork__dec__observe__credential_packages",
+            Self::WalletSecretMemory => STEMS[13],
+            Self::WalletCredentialDerivation => STEMS[14],
             Self::CredentialGenerator => "generator__peernetwork__dec__observe__first_start_route",
         }
     }
@@ -1302,8 +1309,8 @@ impl OperationKind {
             Self::Fixtures => "amend:storage:fixture-replay-interface",
             Self::Epoch => "sig:design:epoch",
             Self::ActProfile => "amend:decomposition:act-profile",
-            Self::SecretHome => "amend:crypto:secret-home",
-            Self::CredentialDerivation => "dec:observe:credential-packages",
+            Self::WalletSecretMemory => "spec:wdguide:memory-observation",
+            Self::WalletCredentialDerivation => "spec:wdguide:derivation-observation",
             Self::CredentialGenerator => "dec:observe:first-start-route",
         }
     }
@@ -1319,10 +1326,15 @@ impl OperationKind {
             Self::Fixtures => "FIXTURES",
             Self::Epoch => "EPOCH",
             Self::ActProfile => "ACTPROFILE",
-            Self::SecretHome => "SECRETHOME",
-            Self::CredentialDerivation => "DERIVATION",
+            Self::WalletSecretMemory | Self::WalletCredentialDerivation => "DESCRIPTORWALLET",
             Self::CredentialGenerator => "GENERATOR",
             _ => "CLICOMMON",
+        }
+    }
+    const fn claim_owner(self) -> &'static str {
+        match self {
+            Self::WalletSecretMemory | Self::WalletCredentialDerivation => "DESCRIPTORWALLET",
+            _ => "PEERNETWORK",
         }
     }
 }
@@ -1407,7 +1419,7 @@ impl Operation {
                 detail.remove("result");
             }
         }
-        let mut envelope = json!({"kind":"metering","name":self.kind.label(),"claim_owner":"PEERNETWORK","claim_label":self.kind.label(),
+        let mut envelope = json!({"kind":"metering","name":self.kind.label(),"claim_owner":self.kind.claim_owner(),"claim_label":self.kind.label(),
             "execution_owner":self.kind.owner(),"operation":format!("{:?}",self.kind),"operation_id":self.id,"parent_id":self.parent,"event_kind":event});
         envelope["detail"] = detail;
         self.observation.emit(envelope);
@@ -1657,6 +1669,23 @@ impl Visit for SummaryFields {
         }
     }
 }
+// Select wallet accounting only from fields recorded as strings, in every emission mode.
+#[derive(Default)]
+struct WalletSelector {
+    owner: bool,
+    kind: Option<OperationKind>,
+}
+impl Visit for WalletSelector {
+    fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        match field.name() {
+            "execution_owner" => self.owner = value == "DESCRIPTORWALLET",
+            "claim_label" => self.kind = OperationKind::wallet_claim(value),
+            _ => {}
+        }
+    }
+}
 struct SpanAccount {
     fields: Fields,
     started: Duration,
@@ -1676,6 +1705,8 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
         };
         if let Some(span) = context.span(id) {
             let mut fields = Fields::default();
+            let mut wallet_selector = WalletSelector::default();
+            attributes.record(&mut wallet_selector);
             if self.0.full_trace {
                 attributes.record(&mut fields);
             } else {
@@ -1730,8 +1761,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                     Some("FIXTURES") => Some(OperationKind::Fixtures),
                     Some("EPOCH") => Some(OperationKind::Epoch),
                     Some("ACTPROFILE") => Some(OperationKind::ActProfile),
-                    Some("SECRETHOME") => Some(OperationKind::SecretHome),
-                    Some("DERIVATION") => Some(OperationKind::CredentialDerivation),
+                    Some("DESCRIPTORWALLET") if wallet_selector.owner => wallet_selector.kind,
                     Some("GENERATOR") => Some(OperationKind::CredentialGenerator),
                     Some("CLICOMMON") if adopted_root_id.is_none() => Some(OperationKind::PublicCli),
                     Some("EXECWRAP") => Some(OperationKind::PublicExec),

@@ -632,6 +632,15 @@ fn default_emission() {
     assert_eq!(rows.len(), 5);
     assert_eq!(rows.iter().filter(|row| row["level"] == "WARN").count(), 1);
     assert_eq!(rows.iter().filter(|row| row["level"] == "ERROR").count(), 1);
+    for row in rows.iter().filter(|row| row["level"] == "WARN" || row["level"] == "ERROR") {
+        let spans = row["spans"].as_array().unwrap();
+        assert_ne!(spans.len(), 0);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(
+            spans[0]["fields"],
+            json!({"execution_owner": "CLICOMMON", "source_item": "run_stdout_json_command"})
+        );
+    }
     let completion = rows.iter().find(|row| row["kind"] == "metering").unwrap();
     assert_eq!(completion["detail"]["duration_seconds"], 1.5);
     assert_eq!(completion["detail"]["outcome"], "success");
@@ -2371,6 +2380,14 @@ fn secret_representations() {
 /// ´test:unit:metric-registry´
 #[test]
 fn metric_registry() {
+    assert_ne!(STEMS[13], STEMS[14]);
+    assert!(STEMS[13].starts_with("descriptorwallet__descriptorwallet__spec__wdguide__memory_observation"));
+    assert!(STEMS[14].starts_with("descriptorwallet__descriptorwallet__spec__wdguide__derivation_observation"));
+    assert!(
+        !STEMS
+            .iter()
+            .any(|stem| stem.starts_with("secrethome__") || stem.starts_with("derivation__"))
+    );
     let recorder = JsonRecorder::with_meter(None, DOMAIN_TEST_CATALOGUE);
     metrics::with_local_recorder(&recorder, || {
         metrics::counter!(format!("{}__work_bytes", STEMS[0])).increment(7);
@@ -2967,6 +2984,152 @@ fn wallet_owner_accounting() {
                 .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
                     && !row["name"].as_str().unwrap().starts_with("wallet__"))
                 .all(|row| row["counter"] == 0)
+        );
+    }
+}
+
+/// Claim: Wallet credential claims select separate bounded series in either emission mode; a near-miss string selects none.
+/// ´claim:cli:wallet-credential-claims-select-bounded-series´
+/// ´test:unit:wallet-credential-claim-accounting´
+#[test]
+fn wallet_credential_claim_accounting() {
+    if !isolated_span_witness("observation::tests::wallet_credential_claim_accounting") {
+        return;
+    }
+    for trace in [false, true] {
+        let (mut observation, clock, capture) = fixture();
+        observation.full_trace = trace;
+        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
+        tracing::subscriber::with_default(subscriber, || {
+            for label in [
+                "spec:wdguide:memory-observation",
+                "spec:wdguide:derivation-observation",
+                "spec:wdguide:memory-observation-other",
+            ] {
+                let span = tracing::info_span!(
+                    "wallet-credential-fixture",
+                    execution_owner = "DESCRIPTORWALLET",
+                    claim_owner = "DESCRIPTORWALLET",
+                    claim_label = label,
+                    source_item = "home::OperationsProtection::credential"
+                );
+                let _entered = span.enter();
+                clock.0.store(250, Ordering::Relaxed);
+                tracing::info!(outcome = "refusal");
+            }
+        });
+        let rows = records(&observation, &capture);
+        let snapshot = observation.recorder.snapshot(true);
+        let series = snapshot["instruments"].as_array().unwrap();
+        for (kind, stem, label) in [
+            (
+                "WalletSecretMemory",
+                "descriptorwallet__descriptorwallet__spec__wdguide__memory_observation",
+                "spec:wdguide:memory-observation",
+            ),
+            (
+                "WalletCredentialDerivation",
+                "descriptorwallet__descriptorwallet__spec__wdguide__derivation_observation",
+                "spec:wdguide:derivation-observation",
+            ),
+        ] {
+            assert_eq!(
+                series
+                    .iter()
+                    .find(|row| row["name"] == format!("{stem}__started_operations"))
+                    .unwrap()["counter"],
+                1
+            );
+            assert_eq!(
+                series
+                    .iter()
+                    .find(|row| row["name"] == format!("{stem}__completed_operations") && row["outcome"] == "refusal")
+                    .unwrap()["counter"],
+                1
+            );
+            assert_eq!(
+                series
+                    .iter()
+                    .find(|row| row["name"] == format!("{stem}__elapsed_seconds"))
+                    .unwrap()["count"],
+                1
+            );
+            let metering: Vec<_> = rows
+                .iter()
+                .filter(|row| row["kind"] == "metering" && row["operation"] == kind)
+                .collect();
+            if trace {
+                assert_eq!(metering.len(), 2);
+                assert_eq!(metering[0]["event_kind"], "start");
+                assert_eq!(metering[1]["event_kind"], "completion");
+                assert_eq!(metering[0]["operation_id"], metering[1]["operation_id"]);
+                assert_eq!(metering[1]["detail"]["outcome"], "refusal");
+                for row in metering {
+                    assert_eq!(row["name"], label);
+                    assert_eq!(row["claim_label"], label);
+                    assert_eq!(row["claim_owner"], "DESCRIPTORWALLET");
+                    assert_eq!(row["execution_owner"], "DESCRIPTORWALLET");
+                }
+            } else {
+                assert_eq!(metering.len(), 0);
+            }
+        }
+        assert_eq!(
+            rows.iter().filter(|row| row["kind"] == "metering").count(),
+            if trace { 4 } else { 0 }
+        );
+    }
+}
+
+/// Claim: Display- and Debug-recorded wallet labels cannot select accounting, even when their text is an exact registered label.
+/// ´claim:cli:wallet-credential-label-forms-select-none´
+/// ´test:unit:wallet-credential-label-forms´
+#[test]
+fn wallet_credential_label_forms() {
+    if !isolated_span_witness("observation::tests::wallet_credential_label_forms") {
+        return;
+    }
+    for trace in [false, true] {
+        let (mut observation, _, capture) = fixture();
+        observation.full_trace = trace;
+        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
+        tracing::subscriber::with_default(subscriber, || {
+            let label = "spec:wdguide:memory-observation";
+            {
+                let span = tracing::info_span!(
+                    "wallet-credential-display-near-miss",
+                    execution_owner = "DESCRIPTORWALLET",
+                    claim_owner = "DESCRIPTORWALLET",
+                    claim_label = %label,
+                    source_item = "home::OperationsProtection::credential"
+                );
+                let _entered = span.enter();
+                tracing::info!(outcome = "refusal");
+            }
+            {
+                let span = tracing::info_span!(
+                    "wallet-credential-debug-near-miss",
+                    execution_owner = "DESCRIPTORWALLET",
+                    claim_owner = "DESCRIPTORWALLET",
+                    claim_label = ?label,
+                    source_item = "home::OperationsProtection::credential"
+                );
+                let _entered = span.enter();
+                tracing::info!(outcome = "refusal");
+            }
+        });
+        let rows = records(&observation, &capture);
+        assert_eq!(rows.iter().filter(|row| row["kind"] == "metering").count(), 0);
+        let snapshot = observation.recorder.snapshot(true);
+        let series = snapshot["instruments"].as_array().unwrap();
+        assert_eq!(
+            series
+                .iter()
+                .find(|row| {
+                    row["name"] == "descriptorwallet__descriptorwallet__spec__wdguide__memory_observation__started_operations"
+                })
+                .unwrap()["counter"],
+            0
         );
     }
 }
