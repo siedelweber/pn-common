@@ -8,4 +8,4 @@
 
 **Decision (Direct documents)** · `dec:common:direct-documents` Package READMEs and this repository's records are directly authored Markdown. No template, renderer, dataset or document generator is needed for the support layer; the source repository retains its own document machinery and domain data (`dec:common:package-ownership`).
 
-**Caveat (Consumer work)** · `cav:common:consumer-adaptation` Consumers must select the compiled operation catalogue and supply runtime metadata to pn-testkit callers; they must independently review their own output, observation, secrecy, feature and dependency effects before changing a pin (`rule:practice:consumer-notice`).
+**Caveat (Consumer work)** · `cav:common:consumer-adaptation` Consumers must select the compiled operation catalogue and supply runtime metadata to pn-testkit callers; they must independently review their own output, observation, secrecy, feature and dependency effects before changing a pin (`rule:practice:consumer-notice`). The [generic support design](../docs/design/generic-support.md) develops the boundary (`guide:common:generic-support`).
