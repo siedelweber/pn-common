@@ -242,14 +242,14 @@ def source_inputs(paths):
 
 def secret_exits():
     rows = tomllib.loads((ROOT / "ci/secret-exposures.toml").read_text())["rows"]
-    imported = {row["label"] for row in tomllib.loads((ROOT / ".linter/imports/peer-network.toml").read_text())["labels"]}
+    local = set(re.findall(r"\*\*Caveat [^\n]+\*\* · `(cav:cli:fixture-secret-[a-z0-9-]+)`", (ROOT / "packages/cli-common/README.md").read_text()))
     if len(rows) != 6 or len({row["label"] for row in rows}) != 6:
         fail("fixture-exit registration differs from six unique entries")
     by_path = {}
     for row in rows:
         if set(row) != {"label", "path", "function", "method", "fixture"} or row["fixture"] is not True:
             fail("fixture-exit row shape or fixture flag differs")
-        if row["label"] not in imported or not row["label"].startswith("cav:observe:secret-cli-tests-"):
+        if row["label"] not in local or not row["label"].startswith("cav:cli:fixture-secret-"):
             fail(f"fixture-exit label unresolved: {row['label']}")
         path = ROOT / row["path"]
         if not path.resolve().is_relative_to(ROOT):
@@ -269,7 +269,7 @@ def secret_exits():
                 label = row["label"]
                 if row["function"] != name or label not in header:
                     continue
-                site = re.escape(row["method"]) + r"\s*\(\s*/\*\s*\(´\[PEERNETWORK-" + re.escape(label) + r"\]´\)\s*\*/"
+                site = re.escape(row["method"]) + r"\s*\(\s*/\*\s*\(" + re.escape(label) + r"\)\s*\*/"
                 if len(re.findall(site, body)) != 1:
                     fail(f"fixture-exit site differs: {label}")
                 if "Fixture-only secret boundary:" not in header or not re.search(r"// Justified: [^\n]+\.\s*\n\s*#\[allow\(clippy::disallowed_methods\)\]", header):
@@ -277,7 +277,7 @@ def secret_exits():
                 found.add(label)
         if found != {row["label"] for row in declarations}:
             fail(f"fixture-exit function or citation missing: {path.relative_to(ROOT)}")
-        actual = re.findall(r"\b(?:" + "|".join(sorted(SECRET_METHODS)) + r")\s*\(\s*/\*\s*\(´\[PEERNETWORK-(cav:observe:secret-cli-tests-[a-z0-9-]+)\]´\)", source)
+        actual = re.findall(r"\b(?:" + "|".join(sorted(SECRET_METHODS)) + r")\s*\(\s*/\*\s*\((cav:cli:fixture-secret-[a-z0-9-]+)\)", source)
         if set(actual) != found or len(actual) != len(found):
             fail(f"unregistered fixture exit: {path.relative_to(ROOT)}")
 
@@ -295,7 +295,7 @@ def main():
     except (OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError) as error:
         print(f"DISCIPLINE-REFUSAL {error}", file=sys.stderr)
         return 2
-    print("DISCIPLINE selected sources, inputs, suppressions and six imported fixture exits accepted")
+    print("DISCIPLINE selected sources, inputs, suppressions and six local fixture exits accepted")
     return 0
 
 

@@ -540,7 +540,7 @@ fn typed_export_bootstrap() {
     if let Some(mode) = std::env::var_os("PN_TEST_EXPORT_CONFIGURATION") {
         let config = crate::observation_export::ExportConfig {
             transport: Arc::new(LocalExport::default()),
-            credential: PrivateString::new(SecretRole::Authentication, SecretString::from("fixture-private-token")),
+            credential: fixture_string("Authentication", SecretString::from("fixture-private-token")),
         };
         let result = bootstrap_with_export(true, false, tracing::Level::INFO, config, TEST_CATALOGUE);
         if mode == "level" {
@@ -1510,8 +1510,25 @@ fn drain_timeout_preserves_loss() {
         "injected wait refusal invents no record loss"
     );
 }
-use crate::secrets::{PrivateBytes, PrivateString, SecretBox, SecretRole, SecretString};
-use std::sync::Mutex;
+use crate::secrets::{PrivateBytes, PrivateString, RoleCatalogue, RoleError, SecretBox, SecretString};
+use std::sync::{Mutex, OnceLock};
+
+fn fixture_roles() -> &'static RoleCatalogue {
+    static ROLES: OnceLock<RoleCatalogue> = OnceLock::new();
+    ROLES.get_or_init(|| RoleCatalogue::try_new(&["Authentication", "SigningKey"]).expect("distinct public fixture roles"))
+}
+
+fn fixture_string(name: &str, value: SecretString) -> PrivateString {
+    let catalogue = fixture_roles();
+    let role = catalogue.role(name).expect("known public fixture role");
+    PrivateString::new(catalogue, role, value).unwrap_or_else(|_| panic!("fixture role belongs to its catalogue"))
+}
+
+fn fixture_bytes(name: &str, value: SecretBox<[u8]>) -> PrivateBytes {
+    let catalogue = fixture_roles();
+    let role = catalogue.role(name).expect("known public fixture role");
+    PrivateBytes::new(catalogue, role, value).unwrap_or_else(|_| panic!("fixture role belongs to its catalogue"))
+}
 
 /// Claim: A private connection aggregate stays secret-owned during acquisition and a failed parse, including its host and numeric port; diagnostics retain only its marker, and the secret carrier zeroizes the entire aggregate before its destructor observes it.
 /// ´claim:cli:private-configuration-remains-owned-through-failure-and-drop´
@@ -1519,11 +1536,11 @@ use std::sync::Mutex;
 #[test]
 // Fixture-only secret boundary: No deployment secret is accepted by this test fixture route.
 // Caveat: The fixture reader writes directly into the protected aggregate until read returns; the acquisition API requires mutable bytes.
-// (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-1]´)
+// (cav:cli:fixture-secret-private-configuration-1)
 // Caveat: The fixture sets the protected numeric port through a mutable borrow that ends with assignment; the fixture must establish a populated secret before testing failed parsing.
-// (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-2]´)
+// (cav:cli:fixture-secret-private-configuration-2)
 // Caveat: The assertion borrows the failed fixture's protected port until comparison returns; it must check preservation without moving the aggregate.
-// (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-3]´)
+// (cav:cli:fixture-secret-private-configuration-3)
 // Justified: Only this test boundary's fixture secrets are borrowed for acquisition, comparison or fixture computation; these APIs require ordinary references to establish the carrier contract.
 #[allow(clippy::disallowed_methods)]
 fn private_configuration() {
@@ -1553,19 +1570,18 @@ fn private_configuration() {
     }
     // Fixture-only secret boundary: No deployment secret is accepted by this test fixture route.
     // Caveat: The fixture parser borrows private fixture text and computes an ordinary temporary port until assigning it back into the carrier; string and numeric parsers require ordinary types.
-    // (´[PEERNETWORK-cav:observe:secret-cli-tests-parse-connection-1]´)
+    // (cav:cli:fixture-secret-parse-connection-1)
     // Caveat: The fixture parser writes the parsed port into the protected aggregate through a borrow ending at assignment; no carrier field setter exists.
-    // (´[PEERNETWORK-cav:observe:secret-cli-tests-parse-connection-2]´)
+    // (cav:cli:fixture-secret-parse-connection-2)
     // Justified: Only this test boundary's fixture secrets are borrowed for acquisition, comparison or fixture computation; these APIs require ordinary references to establish the carrier contract.
     #[allow(clippy::disallowed_methods)]
     fn parse_connection(mut configuration: SecretBox<Connection>, length: usize) -> Result<SecretBox<Connection>, ParseFailure> {
-        let port = std::str::from_utf8(
-            &configuration.expose_secret(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-parse-connection-1]´) */).bytes[..length],
-        )
-        .ok()
-        .and_then(|text| text.rsplit(':').next()?.parse::<u16>().ok());
+        let port =
+            std::str::from_utf8(&configuration.expose_secret(/* (cav:cli:fixture-secret-parse-connection-1) */).bytes[..length])
+                .ok()
+                .and_then(|text| text.rsplit(':').next()?.parse::<u16>().ok());
         if let Some(port) = port {
-            configuration.expose_secret_mut(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-parse-connection-2]´) */).port = port;
+            configuration.expose_secret_mut(/* (cav:cli:fixture-secret-parse-connection-2) */).port = port;
             Ok(configuration)
         } else {
             Err(ParseFailure { configuration })
@@ -1581,9 +1597,9 @@ fn private_configuration() {
     // Necessary read targets protected storage directly; the parser borrows it
     // only for validation, and the failure owns the same protected aggregate.
     let length = reader
-        .read(&mut configuration.expose_secret_mut(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-1]´) */).bytes)
+        .read(&mut configuration.expose_secret_mut(/* (cav:cli:fixture-secret-private-configuration-1) */).bytes)
         .unwrap();
-    configuration.expose_secret_mut(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-2]´) */).port = 5432;
+    configuration.expose_secret_mut(/* (cav:cli:fixture-secret-private-configuration-2) */).port = 5432;
     let failure = parse_connection(configuration, length).unwrap_err();
     let diagnostic = format!("{failure:?}");
     assert!(!diagnostic.contains("private-host"));
@@ -1591,7 +1607,7 @@ fn private_configuration() {
     assert!(!diagnostic.contains("5432"));
     assert!(diagnostic.contains("REDACTED"));
     assert_eq!(
-        failure.configuration.expose_secret(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-private-configuration-3]´) */).port,
+        failure.configuration.expose_secret(/* (cav:cli:fixture-secret-private-configuration-3) */).port,
         5432
     );
     drop(failure);
@@ -1606,7 +1622,7 @@ struct LocalExport {
 impl crate::observation_export::ExportTransport for LocalExport {
     // Fixture-only secret boundary: No deployment secret is accepted by this test fixture route.
     // Caveat: The export-credential fixture is borrowed only for comparison with the expected fixture token in LocalExport::send; the borrow ends with that assertion, whose comparison API requires a string reference.
-    // (´[PEERNETWORK-cav:observe:secret-cli-tests-send-1]´)
+    // (cav:cli:fixture-secret-send-1)
     // Justified: The export-credential fixture is borrowed only for comparison with the expected fixture token in LocalExport::send; the borrow ends with that assertion, whose comparison API requires a string reference.
     #[allow(clippy::disallowed_methods)]
     fn send(
@@ -1618,7 +1634,7 @@ impl crate::observation_export::ExportTransport for LocalExport {
         // Necessary authentication comparison borrows the protected value and
         // neither stores it nor includes it in an error or dependency request.
         assert_eq!(
-            credential.secret().expose_secret(/* (´[PEERNETWORK-cav:observe:secret-cli-tests-send-1]´) */),
+            credential.secret().expose_secret(/* (cav:cli:fixture-secret-send-1) */),
             "fixture-private-token"
         );
         assert!(!format!("{request:?}").contains("fixture-private-token"));
@@ -1641,7 +1657,7 @@ fn export_fixture(fail: bool) -> (Arc<crate::observation_export::Bridge>, Arc<Lo
     });
     let config = crate::observation_export::ExportConfig {
         transport: transport.clone(),
-        credential: PrivateString::new(SecretRole::Authentication, SecretString::from("fixture-private-token")),
+        credential: fixture_string("Authentication", SecretString::from("fixture-private-token")),
     };
     let mut bridge = crate::observation_export::Bridge::new(config).unwrap();
     bridge.collection_timeout = Duration::from_secs(600);
@@ -2353,8 +2369,8 @@ fn secret_representations() {
     #[derive(Debug, thiserror::Error)]
     #[error("request failed: {0}")]
     struct Outer(#[source] Inner);
-    let secret = PrivateString::new(SecretRole::Authentication, SecretString::from("private-sentinel"));
-    let bytes = PrivateBytes::new(SecretRole::SigningKey, SecretBox::new(Box::new(*b"private-sentinel")));
+    let secret = fixture_string("Authentication", SecretString::from("private-sentinel"));
+    let bytes = fixture_bytes("SigningKey", SecretBox::new(Box::new(*b"private-sentinel")));
     assert_eq!(
         format!("{secret:?}"),
         "PrivateString { role: Authentication, value: [REDACTED] }"
@@ -2373,6 +2389,27 @@ fn secret_representations() {
     assert!(!emitted.contains("private-sentinel"));
     assert!(emitted.contains("Authentication"));
     assert!(emitted.contains("[REDACTED]"));
+}
+
+/// Claim: A role token comes only from a checked public catalogue, and a foreign token cannot classify a protected carrier.
+/// ´claim:cli:checked-protected-roles´
+/// ´test:unit:checked-protected-roles´
+#[test]
+fn checked_protected_roles() {
+    assert!(matches!(RoleCatalogue::try_new(&[""]), Err(RoleError::EmptyName)));
+    assert!(matches!(
+        RoleCatalogue::try_new(&["Public", "Public"]),
+        Err(RoleError::DuplicateName)
+    ));
+    let first = RoleCatalogue::try_new(&["Public"]).expect("one public role");
+    let second = RoleCatalogue::try_new(&["Public"]).expect("one public role");
+    assert!(first.role("Unknown").is_none());
+    let foreign = first.role("Public").expect("known role");
+    let refused = PrivateString::new(&second, foreign, SecretString::from("private-sentinel"));
+    assert!(matches!(refused, Err((RoleError::ForeignCatalogue, _))));
+    let admitted = PrivateString::new(&first, foreign, SecretString::from("private-sentinel"))
+        .unwrap_or_else(|_| panic!("same catalogue accepts its token"));
+    assert_eq!(format!("{admitted:?}"), "PrivateString { role: Public, value: [REDACTED] }");
 }
 
 /// Claim: Unknown metric names, arbitrary attributes and wrong instrument kinds cannot allocate series; a declared counter is shared by handles and the snapshot and loss is explicit.
