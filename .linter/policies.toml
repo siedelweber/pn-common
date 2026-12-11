@@ -1,4 +1,4 @@
-namespace = "org.peer-network.pn-common.linter.policies"
+namespace = "pn-common.linter.policies"
 version = [1, 0, 0]
 
 policies = [

@@ -50,7 +50,7 @@ impl PublicationMode {
     /// The Unix mode this publication class carries.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn octal(self) -> u32 {
         match self {
             Self::Public => 0o644,
@@ -70,11 +70,11 @@ impl PublicationMode {
 ///
 /// Propagates the underlying `fchmod` failure.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.publication",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "publication::set_publication_mode"
     ),
     ret
@@ -115,11 +115,11 @@ pub enum DestinationState {
 /// so the caller republishes it through the ordinary staged path and
 /// surfaces any real failure there.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.publication",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "publication::inspect_destination"
     ),
     ret
@@ -160,11 +160,11 @@ fn destination_mode_matches(_path: &Path, _mode: PublicationMode) -> bool {
 /// Propagates the underlying `chmod` failure.
 #[cfg(unix)]
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.publication",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "publication::repair_publication_mode"
     ),
     ret
@@ -211,7 +211,7 @@ impl PublicationChange {
     /// A destination that already carried the required bytes and mode.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn unchanged(self) -> bool {
         !self.bytes_changed && !self.mode_changed
     }
@@ -285,11 +285,11 @@ enum PlannedPublication {
 /// untouched; [`BatchPublicationError::Publish`] when a final rename
 /// fails after staging (earlier members may already be published).
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.publication",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "publication::publish_batch"
     ),
     ret

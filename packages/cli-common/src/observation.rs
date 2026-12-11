@@ -1,7 +1,9 @@
-//! Application-owned observation under (´[PEERNETWORK-rule:observe:metering]´),
-//! (´[PEERNETWORK-dec:observe:sinks]´) and (´[PEERNETWORK-inv:observe:noninterference]´).
-//! Delivered fields follow (´[PEERNETWORK-rule:observe:privacy]´); dependency-origin
-//! envelopes identify (´[PEERNETWORK-rule:observe:spans]´) without claiming their work.
+//! Common-owned observation follows (´rule:cli:span-coverage´) for public
+//! operation spans and whole admitted content, (´rule:cli:bounded-observation´)
+//! for finite retention and nonrecursive delivery, and
+//! (´inv:cli:observation-independence´) for nonbinding outcomes.
+//! Dependency-origin envelopes identify their source without claiming its work
+//! (´def:cli:span-selection´), (´[PNCOMMON-cav:common:observation-ownership]´).
 //! Explicit operation contexts account independently of filtered tracing spans.
 
 use std::ffi::OsStr;
@@ -14,16 +16,17 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+#[cfg(test)]
+use tracing::callsite::{Callsite, DefaultCallsite, Identifier};
 use tracing::{
     Subscriber,
-    callsite::{Callsite, DefaultCallsite, Identifier},
     field::{Field, Visit},
     span::{Attributes, Id, Record},
 };
 use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::{Layer, layer::Context, prelude::*, registry::LookupSpan};
 
-use crate::observation_metrics::{JsonRecorder, STEMS, estimate};
+use crate::observation_metrics::{JsonRecorder, estimate};
 
 mod profile;
 mod support_callsite;
@@ -242,8 +245,9 @@ impl Drop for ArmedRootHandoff {
     }
 }
 
+#[cfg(test)]
 static COMMAND_SCOPE_META: tracing::Metadata<'static> = tracing::Metadata::new(
-    "rule:observe:spans",
+    "sample_a_work",
     module_path!(),
     tracing::Level::INFO,
     Some(file!()),
@@ -255,9 +259,11 @@ static COMMAND_SCOPE_META: tracing::Metadata<'static> = tracing::Metadata::new(
     ),
     tracing::metadata::Kind::SPAN,
 );
+#[cfg(test)]
 static COMMAND_SCOPE_CALLSITE: DefaultCallsite = DefaultCallsite::new(&COMMAND_SCOPE_META);
 
 /// Justified: This private span constructor lends the explicit command root to the accounting layer without creating another operation.
+#[cfg(test)]
 fn command_scope_span(command_name: &str) -> tracing::Span {
     COMMAND_SCOPE_CALLSITE.register();
     let meta = COMMAND_SCOPE_CALLSITE.metadata();
@@ -269,8 +275,8 @@ fn command_scope_span(command_name: &str) -> tracing::Span {
     let command_field = required_scope_field(fields, "command_name");
     let pairs = [
         (&execution_owner, Some(&"CLICOMMON" as &dyn tracing::field::Value)),
-        (&claim_owner, Some(&"PEERNETWORK" as &dyn tracing::field::Value)),
-        (&claim_label, Some(&"rule:observe:spans" as &dyn tracing::field::Value)),
+        (&claim_owner, Some(&"SAMPLEA" as &dyn tracing::field::Value)),
+        (&claim_label, Some(&"claim:sample:work" as &dyn tracing::field::Value)),
         (
             &source_item,
             Some(&"run_stdout_json_command_from_origin" as &dyn tracing::field::Value),
@@ -281,6 +287,7 @@ fn command_scope_span(command_name: &str) -> tracing::Span {
     tracing::Span::new(meta, &values)
 }
 
+#[cfg(test)]
 fn required_scope_field(fields: &tracing::field::FieldSet, name: &'static str) -> tracing::field::Field {
     // The five calls in command_scope_span use the fixed COMMAND_SCOPE_META names; its scope test resolves each.
     fields
@@ -301,7 +308,7 @@ impl Observing {
 }
 impl Drop for Observing {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn drop(&mut self) {
         OBSERVING.set(false);
     }
@@ -311,12 +318,13 @@ impl Drop for Observing {
 /// Public data is supplied in full; opaque capabilities name their unavailable
 /// representation rather than adding a new bound to a binding API.
 #[must_use]
+#[cfg(test)]
 pub fn scope(owner: &'static str, label: &'static str, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
-    Scope(tracing::info_span!("rule:observe:spans", execution_owner=owner, claim_owner="PEERNETWORK", claim_label=label, source_item=item, arguments=?arguments).entered())
+    Scope(tracing::info_span!("sample_a_work", execution_owner=owner, claim_owner="SAMPLEA", claim_label=label, source_item=item, arguments=?arguments).entered())
 }
 
 /// Observe a common-owned boundary through the installed support-site binding.
-/// Direct calls without a checked observer retain the ordinary local scope.
+/// Direct calls without a checked observer have no observation profile.
 #[must_use]
 pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
     if let Some(observation) = GLOBAL.get()
@@ -324,7 +332,20 @@ pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt:
     {
         return Scope(sites.span_with_args(profile, site, item, None, Some(arguments)).entered());
     }
-    scope("CLICOMMON", "rule:observe:spans", item, arguments)
+    Scope(tracing::Span::none().entered())
+}
+
+/// Attribution selected for a common-owned event at an installed site.
+pub(crate) fn support_attribution(site: SupportSite) -> Attribution {
+    GLOBAL
+        .get()
+        .and_then(|observation| observation.profile.map(|_| observation.site_attribution(site)))
+        .unwrap_or(Attribution {
+            execution_owner: "CLICOMMON",
+            claim_owner: "CLICOMMON",
+            claim_label: "rule:cli:span-coverage",
+            span_name: "pncommon.support",
+        })
 }
 
 /// Synchronous span lifetime; never retain this guard across suspension.
@@ -333,7 +354,7 @@ pub struct Scope(tracing::span::EnteredSpan);
 impl Scope {
     /// Record the full public result before the synchronous boundary closes.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn finish(self, result: &dyn fmt::Debug) {
         tracing::info!("return"=?result);
         drop(self.0);
@@ -341,7 +362,7 @@ impl Scope {
 
     /// Record a bounded terminal class with the full available public result.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn finish_with(self, outcome: Outcome, result: &dyn fmt::Debug) {
         tracing::info!(outcome=outcome.name(),"return"=?result);
         drop(self.0);
@@ -358,7 +379,7 @@ impl UtcInstant {
     /// # Errors
     /// Names offset, naive or malformed input; never assigns a zone.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn parse(value: &str) -> Result<Self, &'static str> {
         if !value.ends_with('Z') {
             return Err(if value.get(19..).is_some_and(|s| s.contains('+') || s.contains('-')) {
@@ -410,107 +431,25 @@ trait Clock: Send + Sync {
 }
 
 struct SystemClock(Instant);
-/// A finite operation vocabulary selected by the executable at compilation.
-#[derive(Clone, Copy)]
-pub struct OperationCatalogue {
-    names: &'static [&'static str],
-}
-
-impl OperationCatalogue {
-    /// Validate a compiled operation vocabulary.
-    ///
-    /// # Panics
-    /// Panics if a name is empty or repeated; a reviewed constant selection cannot carry either.
-    ///
-    /// ```compile_fail
-    /// use cli_common::observation::OperationCatalogue;
-    /// const BAD: OperationCatalogue = OperationCatalogue::new(&["", "read"]);
-    /// # let _ = BAD;
-    /// ```
-    ///
-    /// ```compile_fail
-    /// use cli_common::observation::OperationCatalogue;
-    /// const BAD: OperationCatalogue = OperationCatalogue::new(&["read", "read"]);
-    /// # let _ = BAD;
-    /// ```
-    #[must_use]
-    pub const fn new(names: &'static [&'static str]) -> Self {
-        let mut i = 0;
-        while i < names.len() {
-            assert!(!names[i].is_empty(), "operation name must be nonempty");
-            let mut j = 0;
-            while j < i {
-                assert!(!const_same_bytes(names[i], names[j]), "operation names must be unique");
-                j += 1;
-            }
-            i += 1;
-        }
-        Self { names }
-    }
-
-    pub(crate) const fn names(self) -> &'static [&'static str] {
-        self.names
-    }
-}
-
-#[cfg(test)]
-pub(crate) const TEST_CATALOGUE: OperationCatalogue =
-    OperationCatalogue::new(&["read", "write", "inspect-item", "measure-input"]);
-
-const fn const_same_bytes(a: &str, b: &str) -> bool {
-    let left = a.as_bytes();
-    let right = b.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < left.len() {
-        if left[i] != right[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
 /// An inert monotonic origin captured by an executable at its first statement.
 pub struct EntryOrigin {
-    started: Instant,
-    catalogue: OperationCatalogue,
-    same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-
-impl EntryOrigin {
-    /// Read the monotonic clock without initializing observation or reading configuration.
-    #[must_use]
-    /// Justified: This entry-origin adapter precedes observation installation and transfers its duration to the explicit command root; instrumenting it separately would start observation during capture.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the entry-origin controls witness its inert capture and enclosing command root.
-    pub fn capture(catalogue: OperationCatalogue) -> Self {
-        Self::capture_with(catalogue, Instant::now)
-    }
-
-    fn capture_with(catalogue: OperationCatalogue, clock: impl FnOnce() -> Instant) -> Self {
-        Self {
-            started: clock(),
-            catalogue,
-            same_thread: std::marker::PhantomData,
-        }
-    }
-}
-
-/// Inert first-clock capture for a caller-supplied observation profile.
-pub struct ProfileOrigin {
     started: Instant,
     source: &'static ObservationProfile,
     same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-impl ProfileOrigin {
+impl EntryOrigin {
     /// Capture the first monotonic clock reading before validating the profile.
+    /// Justified: This inert first-origin capture precedes observer installation and cannot emit an operation span; `entry_origin_is_inert` exercises the boundary.
+    /// Coverage exception for (´rule:cli:span-coverage´); the first-origin boundary and that origin control cover it.
     #[must_use]
     pub fn capture(source: &'static ObservationProfile) -> Self {
+        Self::capture_with(source, Instant::now)
+    }
+
+    fn capture_with(source: &'static ObservationProfile, clock: impl FnOnce() -> Instant) -> Self {
         Self {
-            started: Instant::now(),
+            started: clock(),
             source,
             same_thread: std::marker::PhantomData,
         }
@@ -521,28 +460,13 @@ impl ProfileOrigin {
 ///
 /// # Errors
 /// Returns a typed profile or emission refusal before recorder or subscriber installation, or a named observer-availability failure.
-// Justified: A captured origin is consumed on the single installation attempt even though its fields are copyable.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the captured one-use origin is consumed on an installation attempt"
-)]
-pub fn install_from_profile_origin(
-    origin: ProfileOrigin,
+pub fn install_from_origin(
+    origin: EntryOrigin,
     debug: bool,
     default_level: tracing::Level,
     arguments: Value,
 ) -> Result<OriginInstallation, BootstrapError> {
-    let profile = validate_profile(origin.source)?;
-    let guard = bootstrap_inner(
-        true,
-        debug,
-        default_level,
-        None,
-        origin.started,
-        OperationCatalogue::new(&[]),
-        Some(profile),
-    )?;
-    Ok(OriginInstallation::from_guard(guard, arguments))
+    install_from_origin_with(origin, debug, default_level, arguments, bootstrap_inner)
 }
 
 /// A second transfer of an installed command root is refused.
@@ -561,28 +485,25 @@ impl OriginInstallation {
     /// # Panics
     /// Panics only if a checked profile lacks its command role, which profile validation cannot admit.
     /// Justified: This entry-origin adapter creates the one explicit command root after installation; a span here would create a second operation.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the prefix and root-once controls witness the enclosing operation.
+    /// Coverage exception for (´rule:cli:span-coverage´); the prefix and root-once controls witness the enclosing operation.
     pub(crate) fn from_guard(guard: BootstrapGuard, arguments: Value) -> Self {
         let root = guard.0.as_ref().map(|observation| {
-            let mut root = if let Some(profile) = observation.profile {
-                let command = profile
-                    .source()
-                    .operations
-                    .iter()
-                    .find(|definition| definition.key == profile.source().core.command)
-                    .expect("validated command role");
-                observation.operation_with_identity(
-                    OperationIdentity::Checked {
-                        definition: command,
-                        names_dimension: false,
-                        command: true,
-                    },
-                    arguments,
-                    None,
-                )
-            } else {
-                observation.operation(OperationKind::Command, arguments)
-            };
+            let profile = observation.profile.expect("checked installation profile");
+            let command = profile
+                .source()
+                .operations
+                .iter()
+                .find(|definition| definition.key == profile.source().core.command)
+                .expect("validated command role");
+            let mut root = observation.operation_with_identity(
+                OperationIdentity {
+                    definition: command,
+                    names_dimension: false,
+                    command: true,
+                },
+                arguments,
+                None,
+            );
             root.started = Duration::ZERO;
             root
         });
@@ -598,7 +519,7 @@ impl OriginInstallation {
     /// # Errors
     /// Returns `RootAlreadyTaken` after the root has been transferred.
     /// Justified: This entry-origin adapter precedes the adopted command span and transfers ownership of the explicit root without starting another operation.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the root-once control witnesses the enclosing command operation.
+    /// Coverage exception for (´rule:cli:span-coverage´); the root-once control witnesses the enclosing command operation.
     pub fn take_root(&mut self) -> Result<RootLease<'_>, RootAlreadyTaken> {
         if self.root_taken {
             return Err(RootAlreadyTaken);
@@ -620,7 +541,7 @@ pub struct RootLease<'a> {
 impl RootLease<'_> {
     /// Complete the root using its ordinary accounting path.
     /// Justified: This entry-origin adapter completes the already started command operation; instrumenting it separately would create another accounting boundary.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the root-once control witnesses completion through the enclosing operation.
+    /// Coverage exception for (´rule:cli:span-coverage´); the root-once control witnesses completion through the enclosing operation.
     pub fn finish(self, outcome: Outcome, result: Value) {
         if let Some(operation) = self.operation {
             operation.finish(outcome, result);
@@ -628,7 +549,7 @@ impl RootLease<'_> {
     }
 
     /// Justified: This entry-origin adapter lends the existing root identity to a contextual span without creating another operation.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the runner-order control witnesses child attachment to the enclosing root.
+    /// Coverage exception for (´rule:cli:span-coverage´); the runner-order control witnesses child attachment to the enclosing root.
     pub(crate) fn enter_command_scope(&self, command_name: &str) -> Scope {
         let Some(operation) = self.operation.as_ref() else {
             return Scope(tracing::Span::none().entered());
@@ -646,30 +567,22 @@ impl RootLease<'_> {
                     Some(command_name),
                 )
             } else {
-                command_scope_span(command_name)
+                #[cfg(test)]
+                {
+                    command_scope_span(command_name)
+                }
+                #[cfg(not(test))]
+                {
+                    tracing::Span::none()
+                }
             }
         });
         Scope(span.entered())
     }
 }
 
-/// Install observation against an already captured origin and create one command root.
-///
-/// # Errors
-/// Returns the existing configuration or observer-availability refusal.
-/// Justified: This entry-origin adapter installs the observer before a command span exists and transfers its duration to the explicit command root.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the prefix control witnesses the enclosing command operation.
-pub fn install_from_origin(
-    origin: EntryOrigin,
-    debug: bool,
-    default_level: tracing::Level,
-    arguments: Value,
-) -> Result<OriginInstallation, BootstrapError> {
-    install_from_origin_with(origin, debug, default_level, arguments, bootstrap_inner_legacy)
-}
-
-/// Justified: This shared entry-origin seam runs before its explicit command root exists and is witnessed by the transfer control.
-// Justified: The shared installation decision consumes the one-use origin even though its stored Instant is Copy.
+/// Shared inert-origin seam for a checked installation.
+// Justified: The captured origin is consumed on its sole installation attempt.
 #[expect(clippy::needless_pass_by_value)]
 fn install_from_origin_with(
     origin: EntryOrigin,
@@ -682,20 +595,21 @@ fn install_from_origin_with(
         tracing::Level,
         Option<Arc<crate::observation_export::Bridge>>,
         Instant,
-        OperationCatalogue,
+        CheckedProfile,
     ) -> Result<BootstrapGuard, BootstrapError>,
 ) -> Result<OriginInstallation, BootstrapError> {
-    let guard = bootstrap(true, debug, default_level, None, origin.started, origin.catalogue)?;
+    let profile = validate_profile(origin.source)?;
+    let guard = bootstrap(true, debug, default_level, None, origin.started, profile)?;
     Ok(OriginInstallation::from_guard(guard, arguments))
 }
 impl Clock for SystemClock {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn elapsed(&self) -> Duration {
         self.0.elapsed()
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn utc(&self) -> Option<UtcInstant> {
         let mut text = String::new();
         tracing_subscriber::fmt::time::SystemTime
@@ -713,14 +627,14 @@ enum Message {
 struct Limited(Vec<u8>);
 impl fmt::Write for Limited {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn write_str(&mut self, value: &str) -> fmt::Result {
         self.write_all(value.as_bytes()).map_err(|_| fmt::Error)
     }
 }
 impl Write for Limited {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.0.len().saturating_add(bytes.len()) > CAPTURE_LIMIT {
             return Err(io::Error::other("observation record capacity"));
@@ -729,7 +643,7 @@ impl Write for Limited {
         Ok(bytes.len())
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -954,45 +868,24 @@ impl Delivery {
 
 impl Observation {
     fn site_attribution(&self, site: SupportSite) -> Attribution {
-        if let Some(profile) = self.profile {
-            return profile
-                .source()
-                .sites
-                .iter()
-                .find(|binding| binding.site == site)
-                .expect("validated support site")
-                .attribution;
-        }
-        let label = match site {
-            SupportSite::Status => "dec:observe:sinks",
-            SupportSite::MetricSummary => "conv:observe:metrics",
-            SupportSite::ExportDelivery => "proposal:observe:export",
-            _ => "rule:observe:spans",
-        };
-        Attribution {
-            execution_owner: "CLICOMMON",
-            claim_owner: "PEERNETWORK",
-            claim_label: label,
-            span_name: label,
-        }
+        self.profile
+            .expect("checked installation profile")
+            .source()
+            .sites
+            .iter()
+            .find(|binding| binding.site == site)
+            .expect("validated support site")
+            .attribution
     }
 
-    fn recorder_for(
-        bridge: Option<&Arc<crate::observation_export::Bridge>>,
-        catalogue: OperationCatalogue,
-        profile: Option<CheckedProfile>,
-    ) -> JsonRecorder {
+    fn recorder_for(bridge: Option<&Arc<crate::observation_export::Bridge>>, profile: CheckedProfile) -> JsonRecorder {
         let meter = bridge.map(|bridge| bridge.meter());
-        if let Some(profile) = profile {
-            JsonRecorder::with_profile(meter.as_ref(), profile)
-        } else {
-            JsonRecorder::with_meter(meter.as_ref(), catalogue)
-        }
+        JsonRecorder::with_profile(meter.as_ref(), profile)
     }
 
     #[cfg(test)]
     fn with_writer(writer: impl Write + Send + 'static, clock: Arc<dyn Clock>) -> io::Result<Self> {
-        Self::with_writer_bridge(writer, clock, None, TEST_CATALOGUE)
+        Self::with_writer_bridge(writer, clock, None, &profile::tests::PROFILE_A)
     }
 
     #[cfg(test)]
@@ -1000,9 +893,9 @@ impl Observation {
         writer: impl Write + Send + 'static,
         clock: Arc<dyn Clock>,
         bridge: Option<Arc<crate::observation_export::Bridge>>,
-        catalogue: OperationCatalogue,
+        source: &'static ObservationProfile,
     ) -> io::Result<Self> {
-        Self::with_delivery(writer, clock, bridge, QUEUE_RECORDS, false, catalogue)
+        Self::with_delivery(writer, clock, bridge, QUEUE_RECORDS, false, source)
     }
 
     fn reserved(ordinary: usize, production: usize, evidence: bool) -> (SyncSender<Value>, mpsc::Receiver<Value>) {
@@ -1016,9 +909,10 @@ impl Observation {
         bridge: Option<Arc<crate::observation_export::Bridge>>,
         queue_records: usize,
         hold_until_flush: bool,
-        catalogue: OperationCatalogue,
+        source: &'static ObservationProfile,
     ) -> io::Result<Self> {
-        Self::with_delivery_inner(writer, clock, bridge, queue_records, hold_until_flush, catalogue, None)
+        let profile = validate_profile(source).expect("test profile");
+        Self::with_delivery_inner(writer, clock, bridge, queue_records, hold_until_flush, profile)
     }
 
     fn with_delivery_inner(
@@ -1027,8 +921,7 @@ impl Observation {
         bridge: Option<Arc<crate::observation_export::Bridge>>,
         queue_records: usize,
         hold_until_flush: bool,
-        catalogue: OperationCatalogue,
-        profile: Option<CheckedProfile>,
+        profile: CheckedProfile,
     ) -> io::Result<Self> {
         let (delivery_start, started) = match hold_until_flush.then(|| mpsc::sync_channel(1)) {
             Some((start, started)) => (Some(Arc::new(Mutex::new(Some(start)))), Some(started)),
@@ -1124,18 +1017,18 @@ impl Observation {
             full_trace: false,
             error_only: false,
             clock,
-            recorder: Self::recorder_for(bridge.as_ref(), catalogue, profile),
+            recorder: Self::recorder_for(bridge.as_ref(), profile),
             next_id: Arc::new(AtomicU64::new(1)),
             bridge,
-            profile,
-            sites: profile.map(|profile| Arc::new(InstalledSites::new(profile))),
+            profile: Some(profile),
+            sites: Some(Arc::new(InstalledSites::new(profile))),
         })
     }
 
     /// Borrow the context installed by the executable, if enabled.
     #[must_use]
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn current() -> Option<Self> {
         GLOBAL.get().cloned()
     }
@@ -1319,14 +1212,15 @@ impl Observation {
         }
     }
 
-    /// Start a declared operation; arguments must already preserve secret typing.
-    #[must_use]
-    pub fn operation(&self, kind: OperationKind, arguments: Value) -> Operation {
-        self.operation_with_parent(kind, arguments, None)
-    }
-
-    fn operation_with_parent(&self, kind: OperationKind, arguments: Value, parent: Option<u64>) -> Operation {
-        self.operation_with_identity(OperationIdentity::Legacy(kind), arguments, parent)
+    /// Start one operation whose key belongs to this observer's checked profile.
+    #[cfg(test)]
+    fn operation(&self, index: u16, arguments: Value) -> Operation {
+        let key = self
+            .profile
+            .expect("test profile")
+            .operation_key(DefinitionKey::new(index))
+            .expect("test operation");
+        self.checked_operation(key, arguments).expect("owned test operation")
     }
 
     /// Start one operation whose key belongs to this observer's checked profile.
@@ -1345,7 +1239,7 @@ impl Observation {
             matches!(instrument.operations, OperationDimensions::Names(operation) if operation == definition.key)
                 && matches!(instrument.suffix, "started_operations" | "completed_operations")
         });
-        Ok(OperationIdentity::Checked {
+        Ok(OperationIdentity {
             definition,
             names_dimension,
             command: definition.key == profile.source().core.command,
@@ -1393,7 +1287,7 @@ impl Observation {
 
     /// Emit a bounded snapshot from the same recorder that owns API instruments.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn summarize(&self) {
         if self.error_only {
             return;
@@ -1412,176 +1306,34 @@ impl Observation {
     }
 }
 
-/// The finite core operation registry; later instrumentation extends this set.
-#[derive(Clone, Copy, Debug)]
-pub enum OperationKind {
-    /// Shared command work.
-    Command,
-    /// Public child-process execution and byte relay.
-    Child,
-    /// Executable-owned subscriber/recorder installation.
-    Bootstrap,
-    /// Document projection, rendering and checks.
-    Document,
-    /// Interchange coding, theory evaluation and acceptance.
-    Interchange,
-    /// Shared CLI public operation.
-    PublicCli,
-    /// Execution wrapper public operation.
-    PublicExec,
-    /// Internal records validation and complete-act access.
-    Records,
-    /// Host service transport and storage boundary operations.
-    Host,
-    /// Public Elements layout and evidence operations.
-    Wallet,
-    /// Graph formation and dependency partition operations.
-    Graph,
-    /// Code-built disposable fixture operations.
-    Fixtures,
-    /// Epoch compiler parameter and ledger operations.
-    Epoch,
-    /// Shared act commitment and opening comparisons.
-    ActProfile,
-    /// Wallet-owned locked secret mapping acquisition.
-    WalletSecretMemory,
-    /// Wallet-owned borrowed credential primitive accounting.
-    WalletCredentialDerivation,
-    /// Terminal credential generation and delivery.
-    CredentialGenerator,
-}
-impl OperationKind {
-    fn wallet_claim(label: &str) -> Option<Self> {
-        match label {
-            "spec:wdguide:memory-observation" => Some(Self::WalletSecretMemory),
-            "spec:wdguide:derivation-observation" => Some(Self::WalletCredentialDerivation),
-            _ => None,
-        }
-    }
-    const fn stem(self) -> &'static str {
-        match self {
-            Self::Command => STEMS[0],
-            Self::Child => STEMS[1],
-            Self::Bootstrap => STEMS[2],
-            Self::Document => STEMS[3],
-            Self::Interchange => STEMS[4],
-            Self::PublicCli => STEMS[5],
-            Self::PublicExec => STEMS[6],
-            Self::Records => "records__peernetwork__sig__design__records",
-            Self::Host => "host__peernetwork__sig__design__storage",
-            Self::Wallet => "wallet__peernetwork__sig__design__devnet",
-            Self::Graph => "graph__peernetwork__sig__design__graph",
-            Self::Fixtures => "fixtures__peernetwork__amend__storage__fixture_replay_interface",
-            Self::Epoch => "epoch__peernetwork__sig__design__epoch",
-            Self::ActProfile => "actprofile__peernetwork__amend__decomposition__act_profile",
-            Self::WalletSecretMemory => STEMS[13],
-            Self::WalletCredentialDerivation => STEMS[14],
-            Self::CredentialGenerator => "generator__peernetwork__dec__observe__first_start_route",
-        }
-    }
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Command => "rule:observe:metering",
-            Self::Child => "rule:observe:privacy",
-            Self::Bootstrap => "dec:observe:sinks",
-            Self::Document | Self::Interchange | Self::PublicCli | Self::PublicExec => "rule:observe:spans",
-            Self::Records => "sig:design:records",
-            Self::Host => "sig:design:storage",
-            Self::Wallet => "sig:design:devnet",
-            Self::Graph => "sig:design:graph",
-            Self::Fixtures => "amend:storage:fixture-replay-interface",
-            Self::Epoch => "sig:design:epoch",
-            Self::ActProfile => "amend:decomposition:act-profile",
-            Self::WalletSecretMemory => "spec:wdguide:memory-observation",
-            Self::WalletCredentialDerivation => "spec:wdguide:derivation-observation",
-            Self::CredentialGenerator => "dec:observe:first-start-route",
-        }
-    }
-    const fn owner(self) -> &'static str {
-        match self {
-            Self::Child | Self::PublicExec => "EXECWRAP",
-            Self::Document => "DOCUMENTS",
-            Self::Interchange => "INTERCHANGE",
-            Self::Records => "RECORDS",
-            Self::Host => "HOST",
-            Self::Wallet => "WALLET",
-            Self::Graph => "GRAPH",
-            Self::Fixtures => "FIXTURES",
-            Self::Epoch => "EPOCH",
-            Self::ActProfile => "ACTPROFILE",
-            Self::WalletSecretMemory | Self::WalletCredentialDerivation => "DESCRIPTORWALLET",
-            Self::CredentialGenerator => "GENERATOR",
-            _ => "CLICOMMON",
-        }
-    }
-    const fn claim_owner(self) -> &'static str {
-        match self {
-            Self::WalletSecretMemory | Self::WalletCredentialDerivation => "DESCRIPTORWALLET",
-            _ => "PEERNETWORK",
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
-enum OperationIdentity {
-    Legacy(OperationKind),
-    Checked {
-        definition: &'static OperationDefinition,
-        names_dimension: bool,
-        command: bool,
-    },
+struct OperationIdentity {
+    definition: &'static OperationDefinition,
+    names_dimension: bool,
+    command: bool,
 }
 
 impl OperationIdentity {
     fn stem(self) -> &'static str {
-        match self {
-            Self::Legacy(kind) => kind.stem(),
-            Self::Checked { definition, .. } => definition.metric_stem,
-        }
+        self.definition.metric_stem
     }
-
     fn label(self) -> &'static str {
-        match self {
-            Self::Legacy(kind) => kind.label(),
-            Self::Checked { definition, .. } => definition.attribution.claim_label,
-        }
+        self.definition.attribution.claim_label
     }
-
     fn owner(self) -> &'static str {
-        match self {
-            Self::Legacy(kind) => kind.owner(),
-            Self::Checked { definition, .. } => definition.attribution.execution_owner,
-        }
+        self.definition.attribution.execution_owner
     }
-
     fn claim_owner(self) -> &'static str {
-        match self {
-            Self::Legacy(kind) => kind.claim_owner(),
-            Self::Checked { definition, .. } => definition.attribution.claim_owner,
-        }
+        self.definition.attribution.claim_owner
     }
-
     fn output_name(self) -> String {
-        match self {
-            Self::Legacy(kind) => format!("{kind:?}"),
-            Self::Checked { definition, .. } => definition.output_name.to_owned(),
-        }
+        self.definition.output_name.to_owned()
     }
-
     fn names_dimension(self) -> bool {
-        match self {
-            Self::Legacy(OperationKind::Records) => true,
-            Self::Legacy(_) => false,
-            Self::Checked { names_dimension, .. } => names_dimension,
-        }
+        self.names_dimension
     }
-
     fn command(self) -> bool {
-        match self {
-            Self::Legacy(OperationKind::Command) => true,
-            Self::Legacy(_) => false,
-            Self::Checked { command, .. } => command,
-        }
+        self.command
     }
 }
 
@@ -1671,12 +1423,16 @@ impl Operation {
         self.observation.emit(envelope);
     }
 
-    /// Start a child with its own work totals; parent elapsed time remains inclusive.
-    #[must_use]
-    /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
-    pub fn child(&self, kind: OperationKind, arguments: Value) -> Self {
-        self.observation.operation_with_parent(kind, arguments, Some(self.id))
+    /// Start a child whose checked operation key belongs to this observer's profile.
+    #[cfg(test)]
+    fn child(&self, index: u16, arguments: Value) -> Self {
+        let key = self
+            .observation
+            .profile
+            .expect("test profile")
+            .operation_key(DefinitionKey::new(index))
+            .expect("test child");
+        self.checked_child(key, arguments).expect("owned test child")
     }
 
     /// Start a child whose checked operation key belongs to this observer's profile.
@@ -1690,7 +1446,7 @@ impl Operation {
 
     /// Add performed bytes, including retries and refused attempts, exactly once.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn work_bytes(&mut self, bytes: u64) {
         self.work_observed = true;
         if let Some(total) = self.work.checked_add(bytes) {
@@ -1706,7 +1462,7 @@ impl Operation {
 
     /// Record current, high-water and cumulative resource bytes with explicit accuracy.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn resources(&mut self, current: u64, current_accuracy: Accuracy, cumulative: u64, cumulative_accuracy: Accuracy) {
         let accuracy = current_accuracy;
         let previous = self.current.value.unwrap_or(0);
@@ -1748,7 +1504,7 @@ impl Operation {
 
     /// Record full public progress content without affecting the relayed bytes.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn progress(&self, content: impl FnOnce() -> Value) {
         if self.observation.full_trace {
             self.record("progress", content());
@@ -1757,7 +1513,7 @@ impl Operation {
 
     /// Complete once with a bounded outcome and full public result or error.
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub fn finish(mut self, outcome: Outcome, result: Value) {
         self.complete(outcome.name(), result);
     }
@@ -1798,7 +1554,7 @@ impl Operation {
 }
 impl Drop for Operation {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn drop(&mut self) {
         if !self.finished {
             self.complete(if std::thread::panicking() { "unwinding" } else { "incomplete" }, Value::Null);
@@ -1820,7 +1576,7 @@ impl Fields {
 }
 impl Visit for Fields {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "return" {
             self.3 = Some(return_outcome(value));
@@ -1838,7 +1594,7 @@ impl Visit for Fields {
         }
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn record_str(&mut self, field: &Field, value: &str) {
         if value.len().saturating_add(self.1) > CAPTURE_LIMIT {
             self.2 = true;
@@ -1847,17 +1603,17 @@ impl Visit for Fields {
         }
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn record_u64(&mut self, field: &Field, value: u64) {
         self.insert(field, json!(value), 20);
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn record_i64(&mut self, field: &Field, value: i64) {
         self.insert(field, json!(value), 21);
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn record_bool(&mut self, field: &Field, value: bool) {
         self.insert(field, json!(value), 5);
     }
@@ -1924,12 +1680,6 @@ impl Visit for SummaryFields {
         }
     }
 }
-// Select wallet accounting only from fields recorded as strings, in every emission mode.
-#[derive(Default)]
-struct WalletSelector {
-    owner: bool,
-    kind: Option<OperationKind>,
-}
 struct SelectorFields {
     selectors: &'static [SpanSelection],
     values: std::collections::BTreeMap<&'static str, &'static str>,
@@ -1966,62 +1716,47 @@ fn checked_span_identity(profile: CheckedProfile, fields: &SelectorFields) -> Op
         .min_by_key(|selector| selector.precedence)
         .and_then(|selector| profile.operation_key(selector.operation))
 }
-impl Visit for WalletSelector {
-    fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
 
-    fn record_str(&mut self, field: &Field, value: &str) {
-        match field.name() {
-            "execution_owner" => self.owner = value == "DESCRIPTORWALLET",
-            "claim_label" => self.kind = OperationKind::wallet_claim(value),
-            _ => {}
+fn bound_support_name(
+    metadata_name: &str,
+    observation: &Observation,
+    fields: &mut Fields,
+    selector_fields: &mut SelectorFields,
+) -> Option<&'static str> {
+    // Macro callsites have static metadata. The installed binding supplies
+    // their public identity while the source location remains truthful.
+    let site = match metadata_name {
+        "pncommon.runner" => SupportSite::Runner,
+        "pncommon.publication" => SupportSite::Publication,
+        _ => return None,
+    };
+    observation.profile?;
+    let attribution = observation.site_attribution(site);
+    for (field, value) in [
+        ("execution_owner", attribution.execution_owner),
+        ("claim_owner", attribution.claim_owner),
+        ("claim_label", attribution.claim_label),
+    ] {
+        selector_fields.values.remove(field);
+        if let Some(old) = fields.0.get(field).and_then(Value::as_str) {
+            fields.1 = fields.1.saturating_sub(old.len()).saturating_add(value.len());
+            fields.0.insert(field.into(), json!(value));
+        }
+        if selector_fields.selectors.iter().any(|selector| {
+            selector
+                .predicates
+                .iter()
+                .any(|predicate| predicate.field == field && predicate.value == value)
+        }) {
+            selector_fields.values.insert(field, value);
         }
     }
-}
-
-fn legacy_span_identity(
-    fields: &Fields,
-    wallet_selector: &WalletSelector,
-    adopted_root_id: Option<u64>,
-) -> Option<OperationKind> {
-    let command = matches!(
-        fields.0.get("source_item").and_then(Value::as_str),
-        Some(
-            "run_stdout_json_command"
-                | "run_no_stdout_command"
-                | "run_no_stdout_command_async"
-                | "run_check_command"
-                | "run_check_write_command"
-                | "execute"
-        )
-    );
-    if command {
-        return Some(OperationKind::Command);
-    }
-    match fields.0.get("execution_owner").and_then(Value::as_str) {
-        Some("DOCUMENTS") => Some(OperationKind::Document),
-        Some("INTERCHANGE") => Some(OperationKind::Interchange),
-        Some("RECORDS") => Some(OperationKind::Records),
-        Some("DOMAIN")
-            if fields.0.get("operation").and_then(Value::as_str) == Some("gross-amount-from-be-bytes")
-                && fields.0.get("source_item").and_then(Value::as_str) == Some("frame::GrossAmount::from_be_bytes") =>
-        {
-            Some(OperationKind::Records)
-        }
-        Some("HOST") => Some(OperationKind::Host),
-        Some("WALLET") => Some(OperationKind::Wallet),
-        Some("GRAPH") => Some(OperationKind::Graph),
-        Some("FIXTURES") => Some(OperationKind::Fixtures),
-        Some("EPOCH") => Some(OperationKind::Epoch),
-        Some("ACTPROFILE") => Some(OperationKind::ActProfile),
-        Some("DESCRIPTORWALLET") if wallet_selector.owner => wallet_selector.kind,
-        Some("GENERATOR") => Some(OperationKind::CredentialGenerator),
-        Some("CLICOMMON") if adopted_root_id.is_none() => Some(OperationKind::PublicCli),
-        Some("EXECWRAP") => Some(OperationKind::PublicExec),
-        _ => None,
-    }
+    fields.2 |= fields.1 > CAPTURE_LIMIT;
+    Some(attribution.span_name)
 }
 struct SpanAccount {
     fields: Fields,
+    visible_name: Option<&'static str>,
     started: Duration,
     operation: Option<Operation>,
     adopted_root_id: Option<u64>,
@@ -2032,15 +1767,13 @@ struct SpanAccount {
 struct AccountingLayer(Observation, Option<tracing_subscriber::EnvFilter>);
 impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, context: Context<'_, S>) {
         let Some(_observing) = Observing::enter(&self.0) else {
             return;
         };
         if let Some(span) = context.span(id) {
             let mut fields = Fields::default();
-            let mut wallet_selector = WalletSelector::default();
-            attributes.record(&mut wallet_selector);
             let mut selector_fields = SelectorFields {
                 selectors: self.0.profile.map_or(&[], |profile| profile.source().selectors),
                 values: std::collections::BTreeMap::new(),
@@ -2055,12 +1788,17 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                 attributes.record(&mut summary);
                 fields = summary.0;
             }
+            let visible_name = bound_support_name(attributes.metadata().name(), &self.0, &mut fields, &mut selector_fields);
             if fields.2 {
                 self.0.attempted.fetch_add(1, Ordering::Relaxed);
                 self.0.loss_causes.note(&self.0.lost, 3);
                 return;
             }
-            let command_scope = attributes.metadata().callsite() == Identifier(&COMMAND_SCOPE_CALLSITE)
+            #[cfg(test)]
+            let legacy_command_scope = attributes.metadata().callsite() == Identifier(&COMMAND_SCOPE_CALLSITE);
+            #[cfg(not(test))]
+            let legacy_command_scope = false;
+            let command_scope = legacy_command_scope
                 || self
                     .0
                     .sites
@@ -2077,15 +1815,13 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                     })
                 })
                 .flatten();
-            let kind = if let Some(profile) = self.0.profile {
+            let kind = self.0.profile.and_then(|profile| {
                 if adopted_root_id.is_some() {
                     None
                 } else {
                     checked_span_identity(profile, &selector_fields).and_then(|key| self.0.checked_identity(key).ok())
                 }
-            } else {
-                legacy_span_identity(&fields, &wallet_selector, adopted_root_id).map(OperationIdentity::Legacy)
-            };
+            });
             let parent = span.parent().and_then(|parent| {
                 parent.extensions().get::<SpanAccount>().and_then(|account| {
                     account
@@ -2098,6 +1834,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
             let operation = kind.map(|kind| self.0.operation_with_identity(kind, json!(fields.0), parent));
             span.extensions_mut().insert(SpanAccount {
                 fields,
+                visible_name,
                 started: if adopted_root_id.is_some() {
                     Duration::ZERO
                 } else {
@@ -2112,7 +1849,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
         }
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_record(&self, id: &Id, values: &Record<'_>, context: Context<'_, S>) {
         let Some(_observing) = Observing::enter(&self.0) else {
             return;
@@ -2125,7 +1862,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
         }
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_event(&self, event: &tracing::Event<'_>, context: Context<'_, S>) {
         let Some(_observing) = Observing::enter(&self.0) else {
             return;
@@ -2191,7 +1928,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                         self.0.loss_causes.note(&self.0.lost, if account.fields.2 { 3 } else { 4 });
                         return;
                     }
-                    spans.push(json!({"name":span.name(),"fields":account.fields.0}));
+                    spans.push(json!({"name":account.visible_name.unwrap_or(span.name()),"fields":account.fields.0}));
                 }
             }
         }
@@ -2200,7 +1937,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
             "origin":event.metadata().target(),"name":attribution.span_name,"origin_name":event.metadata().name(),"level":event.metadata().level().as_str(),"fields":fields.0,"spans":spans}));
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_close(&self, id: Id, context: Context<'_, S>) {
         let Some(_observing) = Observing::enter(&self.0) else {
             return;
@@ -2243,7 +1980,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
 pub struct BootstrapGuard(Option<Observation>);
 impl Drop for BootstrapGuard {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn drop(&mut self) {
         if let Some(observation) = &self.0 {
             observation.summarize();
@@ -2321,47 +2058,8 @@ pub enum ObserverUnavailable {
 /// # Errors
 /// Refuses an unknown or non-UTF-8 `PN_OBSERVE_LEVEL`, an existing global installation or an unavailable writer thread by name.
 /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn bootstrap(
-    enabled: bool,
-    debug: bool,
-    default_level: tracing::Level,
-    catalogue: OperationCatalogue,
-) -> Result<BootstrapGuard, BootstrapError> {
-    bootstrap_inner_legacy(enabled, debug, default_level, None, Instant::now(), catalogue)
-}
-
-/// Compose the same subscriber and recorder with the bounded SDK export bridge.
-/// The executable calls this before spawning threads; environment mutation after
-/// startup is outside the admitted configuration. The transport must have passed
-/// its secret-boundary review; credentials never enter SDK headers or endpoints.
-///
-/// # Errors
-/// Returns full public initialization errors, or names forbidden environment input.
-/// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
-pub fn bootstrap_with_export(
-    enabled: bool,
-    debug: bool,
-    default_level: tracing::Level,
-    config: crate::observation_export::ExportConfig,
-    catalogue: OperationCatalogue,
-) -> Result<BootstrapGuard, BootstrapError> {
-    let policy = configured_policy()?;
-    let started = Instant::now();
-    let bridge = if enabled && policy != EmissionPolicy::Off {
-        Some(Arc::new(crate::observation_export::Bridge::new(config, None)?))
-    } else {
-        None
-    };
-    bootstrap_inner_legacy(enabled, debug, default_level, bridge, started, catalogue)
-}
-
-/// Install an observer only after checking the caller's complete immutable profile.
-///
-/// # Errors
-/// Returns a typed profile or emission refusal before recorder or subscriber installation, or a named observer-availability failure.
-pub fn bootstrap_profile(
     enabled: bool,
     debug: bool,
     default_level: tracing::Level,
@@ -2369,22 +2067,16 @@ pub fn bootstrap_profile(
 ) -> Result<BootstrapGuard, BootstrapError> {
     let started = Instant::now();
     let profile = validate_profile(source)?;
-    bootstrap_inner(
-        enabled,
-        debug,
-        default_level,
-        None,
-        started,
-        OperationCatalogue::new(&[]),
-        Some(profile),
-    )
+    bootstrap_inner(enabled, debug, default_level, None, started, profile)
 }
 
 /// Install the same checked observer with an exporter only after validating the profile.
 ///
 /// # Errors
 /// Returns a typed profile or emission refusal before exporter creation, or a named observer-availability failure.
-pub fn bootstrap_profile_with_export(
+/// Justified: Observer and exporter installation precede the command span and cannot recursively observe themselves; `typed_export_bootstrap` exercises this route.
+/// Coverage exception for (´rule:cli:span-coverage´); the installation boundary and that bootstrap control cover it.
+pub fn bootstrap_with_export(
     enabled: bool,
     debug: bool,
     default_level: tracing::Level,
@@ -2395,19 +2087,11 @@ pub fn bootstrap_profile_with_export(
     let profile = validate_profile(source)?;
     let policy = configured_policy()?;
     let bridge = if enabled && policy != EmissionPolicy::Off {
-        Some(Arc::new(crate::observation_export::Bridge::new(config, Some(source.export))?))
+        Some(Arc::new(crate::observation_export::Bridge::new(config, source.export)?))
     } else {
         None
     };
-    bootstrap_inner(
-        enabled,
-        debug,
-        default_level,
-        bridge,
-        started,
-        OperationCatalogue::new(&[]),
-        Some(profile),
-    )
+    bootstrap_inner(enabled, debug, default_level, bridge, started, profile)
 }
 
 fn configured_policy() -> Result<EmissionPolicy, BootstrapError> {
@@ -2433,25 +2117,13 @@ fn install_selected(
 /// # Panics
 /// Panics only if a checked profile lacks its bootstrap role, which profile validation cannot admit.
 /// Justified: Bootstrap installs the observer before any instrumented command span can exist; its unchanged body is reviewed and pinned.
-fn bootstrap_inner_legacy(
-    enabled: bool,
-    debug: bool,
-    default_level: tracing::Level,
-    bridge: Option<Arc<crate::observation_export::Bridge>>,
-    started: Instant,
-    catalogue: OperationCatalogue,
-) -> Result<BootstrapGuard, BootstrapError> {
-    bootstrap_inner(enabled, debug, default_level, bridge, started, catalogue, None)
-}
-
 fn bootstrap_inner(
     enabled: bool,
     _debug: bool,
     _default_level: tracing::Level,
     bridge: Option<Arc<crate::observation_export::Bridge>>,
     started: Instant,
-    catalogue: OperationCatalogue,
-    profile: Option<CheckedProfile>,
+    profile: CheckedProfile,
 ) -> Result<BootstrapGuard, BootstrapError> {
     let policy = configured_policy()?;
     let selected = if enabled { policy } else { EmissionPolicy::Off };
@@ -2471,7 +2143,6 @@ fn bootstrap_inner(
                 bridge,
                 EVIDENCE_QUEUE_RECORDS,
                 true,
-                catalogue,
                 profile,
             )
         } else {
@@ -2481,7 +2152,6 @@ fn bootstrap_inner(
                 bridge,
                 QUEUE_RECORDS,
                 false,
-                catalogue,
                 profile,
             )
         }
@@ -2498,25 +2168,21 @@ fn bootstrap_inner(
             .set(observation.clone())
             .map_err(|_| ObserverUnavailable::ObservationAlreadyInitialized)?;
         let arguments = json!({"level":match policy {EmissionPolicy::Error=>"error",EmissionPolicy::Trace=>"trace",_=>"default"},"queue_records":observation.queue_records,"record_capacity_bytes":RECORD_LIMIT});
-        let mut operation = if let Some(profile) = profile {
-            let bootstrap = profile
-                .source()
-                .operations
-                .iter()
-                .find(|definition| definition.key == profile.source().core.bootstrap)
-                .expect("validated bootstrap role");
-            observation.operation_with_identity(
-                OperationIdentity::Checked {
-                    definition: bootstrap,
-                    names_dimension: false,
-                    command: false,
-                },
-                arguments,
-                None,
-            )
-        } else {
-            observation.operation(OperationKind::Bootstrap, arguments)
-        };
+        let bootstrap = profile
+            .source()
+            .operations
+            .iter()
+            .find(|definition| definition.key == profile.source().core.bootstrap)
+            .expect("validated bootstrap role");
+        let mut operation = observation.operation_with_identity(
+            OperationIdentity {
+                definition: bootstrap,
+                names_dimension: false,
+                command: false,
+            },
+            arguments,
+            None,
+        );
         operation.started = Duration::ZERO;
         operation.finish(
             Outcome::Success,
@@ -2529,13 +2195,13 @@ fn bootstrap_inner(
 struct StderrSink;
 impl Write for StderrSink {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         crate::LockedStderrWriter::locked_stderr().write_all(bytes)?;
         Ok(bytes.len())
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }

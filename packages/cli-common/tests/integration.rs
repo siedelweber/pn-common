@@ -23,7 +23,8 @@ use cli_common::{
 };
 use serde::Serialize;
 
-const CATALOGUE: cli_common::observation::OperationCatalogue = cli_common::observation::OperationCatalogue::new(&[]);
+mod support_profile;
+const CATALOGUE: &cli_common::observation::ObservationProfile = &support_profile::PROFILE;
 
 /// Minimal helper CLI: this fixture exercises the public composition of
 /// `BaseArgs` via `#[command(flatten)]`.
@@ -129,7 +130,7 @@ fn base_args_rejects_unknown_short_flag() {
     // Pins clap's contract that unknown flags surface as a
     // parse error rather than being silently dropped — every
     // helper binary depends on this for the `unknown-flag →
-    // exit 2` mapping documented in the command-line output contract (´[PEERNETWORK-rec:output:decision]´).
+    // exit 2` mapping documented in the command-line output contract (´rule:cli:output-lifecycle´).
     let Err(err) = FixtureCli::try_parse_from(["fixture-helper", "--no-such-flag"]) else {
         panic!("unknown flag must be rejected by clap");
     };

@@ -12,6 +12,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = {"cli-common", "pn-environment-context", "pn-testkit"}
+LOCAL_OWNERS = {"PNCOMMON", "CLICOMMON", "TESTKIT"}
 SECRET_METHODS = {"expose_bytes", "expose_storage", "expose_field", "expose_text", "expose_port", "expose_auth", "expose_secret", "expose_secret_mut", "init_with_mut", "init_with", "try_init_with", "write_protected"}
 
 
@@ -26,6 +27,13 @@ def tracked():
 
 def shown(path):
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
+def local_authority(declaration):
+    if set(declaration["owners"]) != LOCAL_OWNERS or declaration.get("imports"):
+        fail("support owner declaration is not local-only")
+    if any(edge["owner"] not in LOCAL_OWNERS or edge["target"] not in LOCAL_OWNERS for edge in declaration["may_cite"]):
+        fail("support citation edge reaches outside local owners")
 
 
 def admitted_registry():
@@ -226,7 +234,6 @@ def source_inputs(paths):
         source = path.read_text()
         relative = shown(path)
         if path.suffix == ".rs":
-            code = rust_code(source)
             printing_findings(relative, source)
             for match in re.finditer(r"\b(?:include|include_str|include_bytes)\s*!\s*\(\s*\"([^\"]+)\"", source):
                 literal = match.group(1)
@@ -236,8 +243,6 @@ def source_inputs(paths):
                 before = source[:match.start()].rstrip().splitlines()
                 if not before or not re.fullmatch(r"\s*// Justified: .+\.\s*", before[-1]):
                     fail(f"unjustified suppression: {relative}:{source[:match.start()].count(chr(10))+1}")
-            if re.search(r"\b(?:peer-network-rs|pn-transport)\b", code):
-                fail(f"consumer input in Rust code: {relative}")
 
 
 def secret_exits():
@@ -288,6 +293,7 @@ def main():
     try:
         paths = tracked()
         metadata = json.loads(Path(os.environ["PN_COMMON_METADATA"]).read_text())
+        local_authority(tomllib.loads((ROOT / ".linter/owners.toml").read_text()))
         manifest_inputs(paths)
         resolved_graph(metadata)
         source_inputs(paths)
@@ -305,11 +311,11 @@ def negative_controls():
     manifest = probe / "Cargo.toml"
     config = probe / "config.toml"
     cases = {
-        "consumer-git-https": ("manifest", '[dependencies]\nreverse = { package = "pn", git = "https://github.com/siedelweber/peer-network-rs.git" }\n', "Cargo source"),
-        "consumer-git-ssh": ("manifest", '[dependencies]\nrenamed = { package = "pn", git = "ssh://git@github.com/siedelweber/peer-network-rs" }\n', "Cargo source"),
-        "reverse-target-only": ("manifest", '[target.\'cfg(unix)\'.dependencies]\nrenamed = { package = "pn", git = "https://github.com/siedelweber/pn-transport" }\n', "Cargo source"),
-        "reverse-target-dev": ("manifest", '[target.\'cfg(unix)\'.dev-dependencies]\nrenamed = { package = "pn", git = "https://github.com/siedelweber/pn-transport" }\n', "Cargo source"),
-        "reverse-target-build": ("manifest", '[target.\'cfg(unix)\'.build-dependencies]\nrenamed = { package = "pn", git = "https://github.com/siedelweber/pn-transport" }\n', "Cargo source"),
+        "consumer-git-https": ("manifest", '[dependencies]\nreverse = { package = "pn", git = "https://example.invalid/synthetic-source.git" }\n', "Cargo source"),
+        "consumer-git-ssh": ("manifest", '[dependencies]\nrenamed = { package = "pn", git = "ssh://git@example.invalid/synthetic-source" }\n', "Cargo source"),
+        "reverse-target-only": ("manifest", '[target.\'cfg(unix)\'.dependencies]\nrenamed = { package = "pn", git = "https://example.invalid/synthetic-relay" }\n', "Cargo source"),
+        "reverse-target-dev": ("manifest", '[target.\'cfg(unix)\'.dev-dependencies]\nrenamed = { package = "pn", git = "https://example.invalid/synthetic-relay" }\n', "Cargo source"),
+        "reverse-target-build": ("manifest", '[target.\'cfg(unix)\'.build-dependencies]\nrenamed = { package = "pn", git = "https://example.invalid/synthetic-relay" }\n', "Cargo source"),
         "external-path": ("manifest", '[dependencies]\nforeign = { path = "/var/home/consumer" }\n', "external Cargo path"),
         "patch-override": ("manifest", '[patch.crates-io]\nserde = { path = "/var/home/consumer" }\n', "Cargo source override"),
         "replace-override": ("manifest", '[replace]\n"serde:1.0.0" = { path = "/var/home/consumer" }\n', "Cargo source override"),
@@ -368,6 +374,22 @@ def negative_controls():
                 failures.append(f"registry-unadmitted: wrong refusal: {error}")
         else:
             failures.append("registry-unadmitted: accepted")
+        local_declaration = tomllib.loads((ROOT / ".linter/owners.toml").read_text())
+        try:
+            local_authority(local_declaration)
+            print("PROBE=local-owners ACCEPTED=local declaration")
+        except ValueError as error:
+            failures.append(f"local-owners: wrong refusal: {error}")
+        foreign_declaration = {**local_declaration, "owners": [*local_declaration["owners"], "SYNTHETIC"]}
+        try:
+            local_authority(foreign_declaration)
+        except ValueError as error:
+            if "not local-only" in str(error):
+                print(f"PROBE=foreign-owner REFUSED={error}")
+            else:
+                failures.append(f"foreign-owner: wrong refusal: {error}")
+        else:
+            failures.append("foreign-owner: accepted")
         local = [
             {"id": name, "name": name, "source": None, "manifest_path": str(ROOT / "packages" / directory / "Cargo.toml")}
             for name, directory in (("cli-common", "cli-common"), ("pn-environment-context", "environment-context"), ("pn-testkit", "testkit"))

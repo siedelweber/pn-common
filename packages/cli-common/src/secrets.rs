@@ -1,6 +1,6 @@
-//! Secret-owned inputs for (´[PEERNETWORK-dec:observe:secrets]´).
+//! Secret-owned inputs for (´inv:cli:protected-carriers´).
 //! Acquisition and consumers must retain the boundary in
-//! (´[PEERNETWORK-inv:observe:secret-boundary]´); these carriers do not sanitize strings.
+//! (´inv:cli:protected-carriers´); these carriers do not sanitize strings.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,6 +47,8 @@ impl RoleCatalogue {
     /// # Errors
     ///
     /// Returns an error for an empty or duplicate name, or if catalogue identities are exhausted.
+    /// Justified: Role validation precedes protected-carrier adoption and cannot record itself; `checked_protected_roles` exercises its refusal.
+    /// Coverage exception for (´rule:cli:span-coverage´); the role-adoption boundary and that role control cover it.
     pub fn try_new(names: &'static [&'static str]) -> Result<Self, RoleError> {
         for (index, name) in names.iter().enumerate() {
             if name.is_empty() {
@@ -63,6 +65,8 @@ impl RoleCatalogue {
     }
 
     /// Find a checked token for one of this catalogue's public role names.
+    /// Justified: This role lookup is a protected-carrier primitive inside the caller operation; `checked_protected_roles` exercises its result.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that role control cover it.
     #[must_use]
     pub fn role(&self, name: &str) -> Option<RoleId> {
         self.names
@@ -80,6 +84,8 @@ impl RoleCatalogue {
     /// # Errors
     ///
     /// Returns an error when the token belongs to another checked catalogue.
+    /// Justified: This identity check is a protected-carrier primitive inside the caller operation; `checked_protected_roles` exercises its refusal.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that role control cover it.
     pub fn check(&self, role: RoleId) -> Result<(), RoleError> {
         if role.catalogue == self.identity {
             Ok(())
@@ -101,6 +107,8 @@ impl PrivateString {
     /// # Errors
     ///
     /// Returns a foreign-catalogue error with the protected carrier unchanged when the token belongs elsewhere.
+    /// Justified: Protected-carrier adoption remains within its caller operation and must not recursively observe the secret; `checked_protected_roles` exercises its foreign-role refusal.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that role control cover it.
     pub fn new(catalogue: &RoleCatalogue, role: RoleId, value: SecretString) -> Result<Self, (RoleError, SecretString)> {
         if let Err(error) = catalogue.check(role) {
             return Err((error, value));
@@ -111,7 +119,7 @@ impl PrivateString {
     /// Borrow the protected carrier, without exposing its contents.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn secret(&self) -> &SecretString {
         &self.value
     }
@@ -119,7 +127,7 @@ impl PrivateString {
 
 impl fmt::Debug for PrivateString {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "PrivateString {{ role: {:?}, value: [REDACTED] }}", self.role)
     }
@@ -137,6 +145,8 @@ impl PrivateBytes {
     /// # Errors
     ///
     /// Returns a foreign-catalogue error with the protected carrier unchanged when the token belongs elsewhere.
+    /// Justified: Protected-carrier adoption remains within its caller operation and must not recursively observe the secret; `checked_protected_roles` exercises its foreign-role refusal.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that role control cover it.
     pub fn new(catalogue: &RoleCatalogue, role: RoleId, value: SecretBox<[u8]>) -> Result<Self, (RoleError, SecretBox<[u8]>)> {
         if let Err(error) = catalogue.check(role) {
             return Err((error, value));
@@ -147,7 +157,7 @@ impl PrivateBytes {
     /// Borrow the protected carrier; explicit exposure consumers require admission.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn secret(&self) -> &SecretBox<[u8]> {
         &self.value
     }
@@ -155,7 +165,7 @@ impl PrivateBytes {
 
 impl fmt::Debug for PrivateBytes {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "PrivateBytes {{ role: {:?}, value: [REDACTED] }}", self.role)
     }

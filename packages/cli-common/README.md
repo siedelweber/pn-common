@@ -1,10 +1,10 @@
 # `cli-common` · `guide:clicommon:cli-common`
 
-`cli-common` is shared scaffolding for command-line tools in consuming workspaces. It implements the command-line output contract (`[PEERNETWORK-rec:output:decision]`): what may appear on stdout, what must appear on stderr, which exit classes exist, and what must never be printed at all.
+`cli-common` supplies command output and observation scaffolding to independently reviewed callers. Its local output and lifecycle contract states stdout, stderr, exit classes and data that must remain withheld (`rule:cli:output-lifecycle`).
 
-The host's minimal compiled version statement and three-form formatter, debug-only `PN_DEBUG_VERSION_DISABLE` setting, and debug load warning are implemented under (`[PEERNETWORK-dec:output:policy]`), (`[PEERNETWORK-amend:output:emission-setting]`) and (`[PEERNETWORK-amend:observe:emission-levels]`). Supplying and verifying a described release tag or source revision at a build invocation and the optional epoch-version query remain owed.
+The supplied minimal compiled version statement and three-form formatter, debug-only `PN_DEBUG_VERSION_DISABLE` setting and debug load warning are implemented. Each caller supplies and verifies its release tag or source revision at the build invocation (`rule:cli:output-lifecycle`).
 
-The API descriptions and examples below retain historical baseline cases. The shared replacement under (`[PEERNETWORK-amend:observe:emission-levels]`) and (`[PEERNETWORK-dec:output:policy]`) is implemented in the common boundary: release may disable observation, debug requires it, error delivers terminal errors only, and help/version become stdout results independent of observation, including on terminals. That replacement admits terminal stdout for every command and requires whole-result delivery only with exit zero; TTY refusal examples and status-three stdout reports below are historical baseline behavior; the documents modes and report option are implemented. Under (`[PEERNETWORK-dec:output:policy]`) check modes without --output=report return three on differences with empty stdout and policy-selected count plus fixed report-option hint. Completed writes return zero; --output=report returns the whole operation report with zero on completion, differences or changes included. The explicit roles are --report-file and --stamp-file with their existing rules. A malformed `PN_OBSERVE_DISABLE` value reports usage even beside `PN_OBSERVE_LEVEL`; only the valid disable value `1` beside a level in release is a silent conflict. Debug refuses and reports that value whether or not a level is present. The registered common-boundary controls witness policy selection, inert release off, terminal error filtering and result routing; separately compiled package-scoped recipe controls are registered and implemented.
+Release may disable observation, debug requires it, and error mode delivers terminal errors only. Help and version are stdout results independent of observation, including on terminals; every completed stdout result is delivered whole with exit zero. Check modes without `--output=report` return three on differences with empty stdout and a fixed report-option hint; completed writes and report requests return zero. `--report-file` and `--stamp-file` remain reciprocal. An invalid profile refuses as usage with `observation_configuration` and exit 2 even when observation is disabled; in release, a valid disable setting beside a level refuses silently, while malformed disable settings attempt a public usage diagnostic (`rule:cli:profile-installation`), (`rule:cli:output-lifecycle`).
 
 It is infrastructure, not policy about any particular subject. A helper binary receives its subjects as explicit arguments; shared scaffolding parses argv, emits machine-readable records, publishes outputs and records the declared observation labels.
 
@@ -44,7 +44,7 @@ A usage-error constructor reports the clap error class. Parser-produced errors k
 
 ## Quickstart · `sec:clicommon:quickstart`
 
-A complete helper binary. `BaseArgs` contributes the shared `--debug` flag; `run_stdout_json_command` installs the JSON panic hook, initialises level-controlled JSON stderr observation, writes the returned value as the single JSON result object, and maps a returned error onto exit class 1 with its full public display text. Its compiled catalogue is explicit.
+A complete helper binary. `BaseArgs` contributes the shared `--debug` flag; `run_stdout_json_command` installs the JSON panic hook, initialises level-controlled JSON stderr observation, writes the returned value as the single JSON result object, and maps a returned error onto exit class 1 with its full public display text. The caller supplies a checked observation profile with three core roles and seven support sites.
 
 ```rust,no_run
 // Compiled but not executed: `main` parses process argv and installs a
@@ -53,9 +53,41 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use cli_common::{BaseArgs, parse_args_or_exit, run_stdout_json_command};
+use cli_common::observation::{
+    Attribution, CoreRoleBindings, DefinitionKey, ExportIdentity, ObservationProfile,
+    OperationDefinition, SupportSite, SupportSiteBinding,
+};
 use serde::Serialize;
 
 const COMMAND_NAME: &str = "word-count";
+const ATTRIBUTION: Attribution = Attribution {
+    execution_owner: "EXAMPLE",
+    claim_owner: "EXAMPLE",
+    claim_label: "claim:example:word-count",
+    span_name: "example_support",
+};
+const OPERATIONS: [OperationDefinition; 3] = [
+    OperationDefinition { key: DefinitionKey::new(0), output_name: "Command", attribution: ATTRIBUTION, metric_stem: "example_command", operation_names: &[] },
+    OperationDefinition { key: DefinitionKey::new(1), output_name: "Bootstrap", attribution: ATTRIBUTION, metric_stem: "example_bootstrap", operation_names: &[] },
+    OperationDefinition { key: DefinitionKey::new(2), output_name: "Child", attribution: ATTRIBUTION, metric_stem: "example_child", operation_names: &[] },
+];
+const SITES: [SupportSiteBinding; 7] = [
+    SupportSiteBinding { site: SupportSite::CommandScope, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::Runner, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::Publication, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::Status, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::TraceEnvelope, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::MetricSummary, attribution: ATTRIBUTION },
+    SupportSiteBinding { site: SupportSite::ExportDelivery, attribution: ATTRIBUTION },
+];
+static PROFILE: ObservationProfile = ObservationProfile {
+    operations: &OPERATIONS,
+    instruments: &[],
+    selectors: &[],
+    core: CoreRoleBindings { command: DefinitionKey::new(0), bootstrap: DefinitionKey::new(1), child: DefinitionKey::new(2) },
+    sites: &SITES,
+    export: ExportIdentity { service: "word-count", meter_scope: "word-count", tracer_scope: "word-count", delivery: ATTRIBUTION },
+};
 
 #[derive(Parser)]
 #[command(name = "word-count", version, about = "Count words in a phrase")]
@@ -80,14 +112,11 @@ fn main() -> ExitCode {
     cli_common::install_json_panic_hook(COMMAND_NAME);
     let args = parse_args_or_exit::<Args>();
 
-    const CATALOGUE: cli_common::observation::OperationCatalogue =
-        cli_common::observation::OperationCatalogue::new(&[]);
-
     run_stdout_json_command(
         COMMAND_NAME,
         args.base.debug,
         tracing::Level::INFO,
-        CATALOGUE,
+        &PROFILE,
         || -> Result<Report, std::io::Error> {
             Ok(Report {
                 schema: 1,
@@ -138,7 +167,7 @@ The crate is a single flat module; `publication` is private and its published it
 
 ### Full content and secret carriers · `sec:clicommon:redaction`
 
-The stable section label names the historical redaction contract; public-content observation supersedes that behaviour. With `PN_OBSERVE_LEVEL=trace`, public values, including URL-shaped text, are recorded in full under (`[PEERNETWORK-rule:observe:privacy]`); the former name- and text-based redaction functions are removed. `secrets::PrivateString` and `secrets::PrivateBytes` adopt already secret-owned storage with a checked `RoleId`, exposing only role and marker through Debug and providing neither Display nor serialization. Their `secret()` methods return the protected carrier, not a public value; each explicit exposure consumer still requires admission under (`inv:cli:protected-carriers`).
+The stable section label names the historical redaction contract; public-content observation supersedes it. In trace mode public values, including URL-shaped text, are recorded in full (`rule:cli:span-coverage`). `PrivateString` and `PrivateBytes` adopt already protected storage through checked `RoleId`, reveal only role and marker through Debug, and offer neither Display nor serialization. Their carrier borrow grants no exposure authority (`inv:cli:protected-carriers`).
 
 **Invariant (Protected carriers)** · `inv:cli:protected-carriers` Wrapping already protected string or byte storage retains its protected carrier; Debug presents only a public role name and a marker, and neither Display nor serialization is supplied. Borrowing the carrier is not authority to disclose it. Classification, custody and every production exit belong to the consumer.
 
@@ -156,9 +185,37 @@ The stable section label names the historical redaction contract; public-content
 
 **Caveat (Fixture export check)** · `cav:cli:fixture-secret-send-1` The fixture export credential is borrowed only for comparison with the expected fixture token; the comparison API needs a string reference, and no deployment secret reaches this site (`inv:cli:protected-carriers`).
 
-`observation::bootstrap(enabled, debug, default_level, catalogue)` belongs to the executable and returns a guard for a bounded final snapshot/drain. `Observation::current()` retrieves its optional context without initializing anything. `Observation::operation` starts a declared context; `work_bytes`, `resources`, `progress` and `finish` account public work and terminal outcomes independently of trace filtering. Resources retain exact, estimated or unavailable accuracy, and duration is inclusive monotonic seconds. The local recorder admits finite metric names and outcomes; queue and sink loss never becomes a command failure. With `PN_OBSERVE_LEVEL` unset or `default`, only WARN/ERROR, command completion costs, metric summaries and observation status are emitted. `PN_OBSERVE_LEVEL=trace` enables full content and content-addressed artifacts; unknown values are refused by the bootstrap. Legacy verbosity arguments do not opt into payload persistence. The final status counts delivered records preceding that status and records lost, per process; stdout and exit are independent of delivery. The local export bridge and coverage are implemented; real services remain held.
+`observation::bootstrap(enabled, debug, default_level, profile)` belongs to the executable and returns a guard for a bounded final snapshot/drain. `Observation::current()` retrieves its optional context without initializing anything. `Observation::operation` starts a declared context; `work_bytes`, `resources`, `progress` and `finish` account public work and terminal outcomes independently of trace filtering. Resources retain exact, estimated or unavailable accuracy, and duration is inclusive monotonic seconds. The local recorder admits finite metric names and outcomes; queue and sink loss never becomes a command failure. With `PN_OBSERVE_LEVEL` unset or `default`, only WARN/ERROR, command completion costs, metric summaries and observation status are emitted. `PN_OBSERVE_LEVEL=trace` enables full content and content-addressed artifacts; unknown values are refused by the bootstrap. Legacy verbosity arguments do not opt into payload persistence. The final status counts delivered records preceding that status and records lost, per process; stdout and exit are independent of delivery. The local export bridge and coverage are implemented; real services remain held.
 
-The `pn` executable's `--log-environment-context` option is off by default, and executables without the option always deny environment observation. A successful command parse fixes the selection once for the process. Host environment values are bound where they are acquired, so their Debug, JSON and span representations follow that selection; without the option each shows the fixed `[environment withheld]` marker, as does every record's `process_id`. Per-process accounting in a merged stream then depends on the stream's order. The option does not change ordinary domain or exchange fields, standard output, exit status or release observation off. A value borrowed for operational use must not be copied into an ordinary observation field. The panic hook exits the process after a best-effort JSON record, with the available message and location in full inside a secret loan as outside it; it does not classify loans.
+A caller-selected environment-observation option is off by default, and executables without it deny environment observation. A successful whole-command parse fixes the decision once for the process. Denied Debug, JSON and span representations use `[environment withheld]`, as does each record's `process_id`; operational borrowing does not copy a value into ordinary observation. Selection does not change public domain fields, stdout or exit status. The panic hook emits a best-effort JSON record and exits class one with the available string message and location (`rule:environment:selection`).
+
+**Definition (Observation profile)** · `def:cli:observation-profile` A caller supplies immutable operation definitions, instrument definitions, ordered span selectors, support-site bindings, core-role bindings and export identity as one `ObservationProfile`; common reads the checked value without a consumer catalogue or generator (`[PNCOMMON-inv:common:no-consumer-knowledge]`).
+
+**Definition (Operation definition)** · `def:cli:operation-definition` Each checked operation key selects an explicit public name, execution and claim attribution, metric stem and finite operation-name vocabulary. The command, bootstrap and child roles refer to checked keys; output names are not derived from Rust type names (`def:cli:observation-profile`).
+
+**Definition (Instrument definition)** · `def:cli:instrument-definition` An instrument supplies its stem, suffix, counter, gauge or histogram kind, unit, finite dimensions, outcome expansion and ordered finite bounds where applicable. A declared series need not have an operation selector; undeclared runtime series are refused and accounted as loss (`def:cli:observation-profile`).
+
+**Definition (Span selection)** · `def:cli:span-selection` A selector joins exact string-recorded field predicates to one checked operation key under explicit precedence. Debug and Display renderings do not become string predicates, an unknown span selects nothing, and private command-root adoption precedes selector evaluation (`def:cli:operation-definition`).
+
+**Rule (Profile validation)** · `rule:cli:profile-validation` Validate a profile before recorder, subscriber or exporter installation. Refuse empty identities, duplicate keys, unknown references, incompatible kinds or units, invalid bounds, inconsistent core or site bindings, ambiguous selectors and collisions of fully expanded metric names; a refused profile changes no installed observer (`def:cli:observation-profile`).
+
+**Rule (Profile installation)** · `rule:cli:profile-installation` Capture the inert entry origin before parsing or installing hooks, then validate the supplied profile before creating any observer or command root. Consume the origin on one installation attempt and return a typed configuration refusal before any observation result when validation fails (`rule:cli:profile-validation`).
+
+**Definition (Support-site binding)** · `def:cli:support-site-binding` A finite common site key selects supplied span name, execution owner, claim owner and claim label through a stable registered callsite for that installation. The key denotes a support boundary, not a consumer operation or disclosure capability (`def:cli:observation-profile`).
+
+**Definition (Export identity)** · `def:cli:export-identity` An installed profile supplies service, meter-scope and tracer-scope names and export-delivery attribution; the bridge has no consumer default, while bounded delivery and loss accounting remain common mechanics (`def:cli:observation-profile`).
+
+**Invariant (Observation independence)** · `inv:cli:observation-independence` Observation callbacks, clocks, filters, losses and exporter responses do not choose a caller's binding result or provide its computation inputs. Missing delivery proves no absence of work, and accounting cannot turn an incomplete computation into a verdict (`def:cli:observation-profile`).
+
+**Rule (Bounded observation)** · `rule:cli:bounded-observation` The recorder admits only declared finite series and labels, bounds retained records and queues, reports loss or unavailability explicitly, and does not infer exact totals from sampled traces. Observation does not recursively record its own delivery (`inv:cli:observation-independence`).
+
+**Rule (Span coverage)** · `rule:cli:span-coverage` Every public cli-common operation executes inside its declared span. An item without a directly instrumented span documents why its enclosing boundary and executed witness cover it; observation and protected-carrier primitives do not recursively observe themselves. Public content that the observer admits, including error text, is recorded whole without rewriting, subject to the separate protected-carrier and environment boundaries (`inv:cli:observation-independence`), (`rule:cli:output-lifecycle`).
+
+**Rule (Output lifecycle)** · `rule:cli:output-lifecycle` Public result and diagnostic streams, exit classes, selected emission modes, whole-result publication, first-origin capture, private root adoption and terminal errors remain common scaffolding; the caller supplies its evaluator, report and domain outcome (`inv:cli:observation-independence`).
+
+**Definition (Output adapters)** · `def:cli:output-adapters` A typed environment-guarded route selects protected result publication, while a typed check/write route selects report, finding and stamp behavior. Reciprocal paths and incomplete routes refuse before evaluation; a stamp follows admitted success and published report bytes (`rule:cli:output-lifecycle`).
+
+**Fact (Syntax census)** · `fact:cli:syntax-census` The observation census example checks the syntactic shape and finite declaration of instrumentation sites; it does not prove runtime recording, secret flow or a consumer's semantic correspondence (`rule:cli:bounded-observation`).
 
 ### Process scaffolding · `sec:clicommon:process-scaffolding`
 
@@ -172,12 +229,12 @@ The `pn` executable's `--log-environment-context` option is off by default, and 
 
 Each installs the panic hook and the shared observation bootstrap before running the closure; debug affects trace delivery, never public payload inclusion.
 
-- `run_stdout_json_command(name, debug, default_level, catalogue, run) -> ExitCode` — emits the closure's `Ok` value.
-- `run_no_stdout_command(name, debug, default_level, catalogue, run) -> ExitCode` — side-effect command; deliberately performs **no** TTY refusal because it produces no stdout result data.
+- `run_stdout_json_command(name, debug, default_level, profile, run) -> ExitCode` — emits the closure's `Ok` value.
+- `run_no_stdout_command(name, debug, default_level, profile, run) -> ExitCode` — side-effect command; deliberately performs **no** TTY refusal because it produces no stdout result data.
 - `run_no_stdout_command_async(...) -> ExitCode` — the same, awaiting a returned future.
-- `run_check_command(name, debug, default_level, catalogue, &CheckOutputArgs, run) -> ExitCode` — the checker modes in (`sec:clicommon:output-roles-and-stamps`); the closure returns `CheckOutcome { report, clean }` so a completed check with findings exits 3, publishes its report and leaves the stamp untouched.
+- `run_check_command(name, debug, default_level, profile, &CheckOutputArgs, run) -> ExitCode` — the checker modes in (`sec:clicommon:output-roles-and-stamps`); the closure returns `CheckOutcome { report, clean }` so a completed check with findings exits 3, publishes its report and leaves the stamp untouched.
 
-The opt-in executable entry-origin route under (`[PEERNETWORK-amend:observe:entry-origin]`) is implemented in this package. Capture `observation::EntryOrigin::capture(catalogue)` as the first executable-controlled statement of `main`, before parsing or hook installation; it reads only the monotonic clock and is same-thread, noncopyable and inert until consumed. `run_stdout_json_command_from_origin(origin, name, debug, default_level, prepare, run) -> ExitCode` installs the existing panic hook, calls bounded synchronous `prepare` once, checks terminal stdout only for `OriginPreparation::Continue { context, arguments }`, and then attempts installation. `run_stdout_json_command_from_origin_with_load(origin, name, debug, default_level, prepare, load, run) -> ExitCode` uses that route and calls `load` once after accepted installation, before a terminal result or command work; `prepare` receives a single `EnvironmentParse` ticket; `EnvironmentParse::parse::<T>(arguments, shared)`, where `shared` is the executable's bound parse view of the same argv, for example without executable-private options, and is the view that determines the decision; the original `arguments` return bound to that decision, for a parser that flattens `EnvironmentArgs` and implements `EnvironmentOption`, parses the whole command and returns the original guarded argv bound to the completed process selection; the plain runner supplies an empty callback. `OriginPreparation::Terminal { exit, arguments }` retains an existing `CliExit` and skips command work and the terminal check. The caller supplies the safe public root arguments and retains private state in its context. `BuildStatement::new(package, revision, tag)` validates the optional compile-time inputs and retains an immutable source statement; `BuildStatement::version()` formats the exact-tagged, untagged or undescribed form. `select_version_query_switch_or_exit(command_name)` returns `None` without reading the setting in release, or `Some(VersionQuerySwitch)` after closed debug-only validation; `VersionQuerySwitch::name()` supplies `on` or `switched_off` for the debug warning. `observation::install_from_origin(origin, debug, default_level, arguments) -> Result<OriginInstallation, BootstrapError>` consumes the origin on one attempt; a successful handle transfers its precreated Command root through `take_root() -> Result<RootLease, RootAlreadyTaken>`, and the lease owns completion before guard drain. Bootstrap and Command include the prefix from zero while their UTC emission remains current. The runner's adopted command span lends that root's ID and start to child spans without another operation. The stdout-terminal refusal check is prefix time rather than a child operation, and the adopted account forwards no work increments: command work records bytes in its own operations. Invalid observation configuration replaces even pending help or version with usage and exit 2; unavailability keeps the selected result without an origin root. Existing runners, their records and no-stdout behavior remain unchanged, and no executable opts in in this package cut. The focused shared-path comparison uses fixed expected records written in the test from the existing paths' output under matching controlled clocks, identifiers and sink outcomes, not two new runs as each other's reference. It does not execute the old public runners; their pinned bodies and existing subprocess output controls retain that evidence. The node lifecycle, its startup barrier and process-level controls remain for the node cut; the eight focused unit controls here do not establish those process claims. The scoped follow-up under (`[PEERNETWORK-amend:observe:entry-origin]`) is implemented: it adds an exact-instant installation-seam control and a private-adoption control, extends the ordinary-span compatibility case, and removes the `adopted_root_id` field in favor of a private hand-off. The adopted span has only `execution_owner`, `claim_owner`, `claim_label`, `source_item` and `command_name` under the existing level rules; public span fields cannot authorize adoption. Eight one-process controls witness the shared decisions, including exact instant transfer and root creation through the private installation seam, with public delegation and the bootstrap body's clock construction and zero start still checked by source reading and pinned bodies, not claimed as executed by the injected seam.
+Capture `EntryOrigin::capture(profile)` as the first executable-controlled action, before parsing or hook installation; it reads only the monotonic clock and remains inert until one installation attempt. Preparation parses the whole command, terminal preparation skips work, and accepted installation validates the profile before recorder or subscriber creation. The private command-root lease transfers the prefix start and id once, so an adopted command span adds no second operation; invalid configuration refuses as usage while observer unavailability leaves the selected public result intact. Focused controls witness exact instant transfer, private adoption, callback ordering and terminal refusal; caller lifecycle and process barriers remain with each caller (`rule:cli:profile-installation`).
 
 `OriginCallbackOutcome<Output, Error>` is the opt-in callback result with `Success(Output)`, `TerminalRefusal(ControlPlaneRecord)` and `RuntimeFailure(Error)` alternatives. `run_stdout_json_command_from_origin_with_load_outcome(origin, name, debug, default_level, prepare, load, run) -> ExitCode` shares the existing origin root and order. Its explicit refusal emits the supplied public control record under the selected observation policy, produces no stdout result, completes the root as Refusal and returns status two. Help, version, status and panic records cannot serve as callback refusals: supplying one fails the callback route with status one and no stdout result. Existing `Result` callback runners keep their mapping.
 
@@ -195,7 +252,7 @@ A checker runs in one of exactly two modes:
 - **direct** (neither `--report-file` nor `--stamp-file`): the JSON report goes to stdout, refused on a terminal, and no stamp is touched;
 - **build** (both): the report is published compare-if-changed to its explicit path and only then is the stamp touched, so a failed report write never leaves a fresh success stamp. Stdout stays empty.
 
-A completed dirty verdict still publishes its report and exits 3, but never touches the stamp. This describes the implemented checker baseline. The implemented documents modes and report option under (`[PEERNETWORK-dec:output:policy]`) replace that direct findings route: check modes without the option retain three and empty stdout on differences; report requests and completed writes return zero. The explicit file pair remains reciprocal, keeps stdout empty and stamps only a clean verdict after report publication; report-request success is not a clean-verdict assertion. An incomplete command returns an error, exits 1 and publishes no verdict.
+A completed dirty check publishes its report and exits three without touching the stamp; a report-request route returns zero with the whole report, and completed writes return zero. The explicit file pair is reciprocal, keeps stdout empty and stamps only a clean verdict after report publication. An incomplete command exits one and publishes no verdict (`def:cli:output-adapters`).
 
 `clap` enforces the reciprocal requirement, so a lone `--report-file` or `--stamp-file` is a usage error before the command runs. The implemented spellings are --report-file and --stamp-file, with no old-name aliases; the pair conflicts with --output=report. The API fields above retain their names while the parser and its consumers use the new flags.
 
@@ -214,7 +271,7 @@ Publication freshness has two components: bytes **and** mode. A destination whos
 
 Fallible entry points return `io::Result` (`emit`, `emit_control_plane_record`, `touch_stamp`, `set_publication_mode`) or a typed error: `CliExit` for parse control flow, `AliasedOutputs` for role collisions, `CheckResultError` for check publication, and `BatchPublicationError` for batch publication. The batch variants say how far the operation got: `AliasedOutputs` before any filesystem effect, `Stage` with every final destination untouched, and `Publish` after staging succeeded, where earlier members of the batch may already carry new bytes.
 
-The tool runners retain their full error Display contract. The guarded adapters `run_guarded_stdout_json_command` and `run_guarded_stdout_json_command_from_origin_with_load` preserve the result and exit contract while binding result-publication I/O errors to the caller's selected environment capability before the runner's ERROR record under (`[PEERNETWORK-amend:output:host-result-errors]`). A shared writer that completes and the control helper's stderr branch carry outcomes and fixed failure fields without error text; a failed guarded control delivery without a runner error is recorded through the same selection. A Display bound is not a classification of a new caller's error. Secret-loan raw errors must already have their owner's kind/place projection, and no output scrubber repairs an unprotected operand.
+Tool runners retain full error Display. Guarded result-publication routes bind I/O errors to the caller's selected environment capability before the ERROR record, while caller-owned causes and rendering select public error content. A completed shared writer and control stderr branch retain their fixed outcome fields without error text; a failed guarded control delivery uses the same selection. A Display bound does not classify an error, and no shared scrubber repairs an unprotected operand (`def:cli:output-adapters`).
 
 Atomicity limits are stated, not implied. `publish_batch` performs all staging before the first rename, but multiple renames are not one filesystem transaction: a failure partway leaves a partial publication, the command fails, and the next successful run repairs the set.
 
@@ -222,14 +279,10 @@ Atomicity limits are stated, not implied. `publish_batch` performs all staging b
 
 - **No human-readable output mode.** There is no `--format=text`, no pretty printer, and no partially structured mode. Prose on stdout would break the contract even for a successful run.
 - **Closed usage diagnostics.** Usage errors keep their class and exit 2 and name a declared option where clap identifies one; the supplied arguments and their values are never written. Private inputs require typed acquisition boundaries; command-line strings are launch settings, not secret carriers.
-- **Panic payloads.** The hook includes string payloads even before argument parsing, inside a secret loan as outside it under (`[PEERNETWORK-rule:observe:failure-observation]`); an arbitrary non-string payload has no available Debug representation.
+- **Panic payloads.** The hook includes available string payloads before parsing and inside a protected loan; arbitrary non-string payloads have no Debug representation (`rule:cli:output-lifecycle`).
 - **No filesystem identity claims.** `destination_identity` is lexical. It catches two roles spelled differently for one destination; it makes no claim about symlinks, hard links, mounts, or a host replacing a path between the check and the write.
 - **No path discovery.** Nothing here resolves a repository path from a compiled location; subjects arrive as arguments.
 - **No transactional multi-file publication.** See the atomicity limit above.
-
-## Consumers · `sec:clicommon:consumers`
-
-The documents command and execwrap use this package for the command-line output contract (`[PEERNETWORK-rec:output:decision]`).
 
 ## Claim areas · `sec:clicommon:areas`
 
@@ -239,4 +292,4 @@ The documents command and execwrap use this package for the command-line output 
 
 **Invariant (Catalogue keys)** · `inv:cli:catalogue-keys` Within one selected compiled operation catalogue, each name is nonempty and unique, and its constructed instrument keys (the name, outcome and operation key of each declared series) are distinct for the selected outcomes and measures. (`dec:cli:catalogue-keys`)
 
-**Decision (Adopt catalogue keys)** · `dec:cli:catalogue-keys` The project owner adopts (`inv:cli:catalogue-keys`) because bounded preallocation and exact lookup require an unambiguous series set. Constant evaluation checks nonempty, unique names in reviewed compiled catalogues; a labelled first-use debug assertion checks constructed keys, with deliberate collision and finite-catalogue controls. The public constructor alone also permits runtime calls, so review requires a `const` item or inline `const` block. Empty is an explicit valid selection for a consumer with no RECORDS operations; no permanent operation count is prescribed.
+**Decision (Adopt catalogue keys)** · `dec:cli:catalogue-keys` The project owner adopts (`inv:cli:catalogue-keys`) because bounded preallocation and exact lookup require an unambiguous series set. Profile validation refuses empty or duplicate names and fully expanded instrument-name collisions before installation; a labelled first-use debug assertion checks constructed keys, with deliberate collision and finite-profile controls. An empty profile is refused because the command, bootstrap and child core roles need declared operation keys; no permanent operation count is prescribed.

@@ -1,4 +1,4 @@
-//! Syntax census for (´[PEERNETWORK-proposal:observe:enforcement]´).
+//! Syntax census for (´fact:cli:syntax-census´).
 //! Parsing proves item and helper shape, not full recording or secret flow.
 
 use std::collections::BTreeSet;
@@ -368,13 +368,7 @@ impl Census {
                     self.generators
                         .push(json!({"package":root.package,"path":path,"item":module,"kind":"item-macro","syntax":tokens(m)}));
                 }
-                Item::Const(value)
-                    if module == "observation_metrics::"
-                        && matches!(
-                            value.ident.to_string().as_str(),
-                            "STEMS" | "MEASURES" | "OUTCOMES" | "RECORDS_MEASURES" | "HOST_MEASURES"
-                        ) =>
-                {
+                Item::Const(value) if module == "observation_metrics::" && value.ident == "OUTCOMES" => {
                     self.constants.push(json!({"name":value.ident.to_string(),"value":literal_data(&value.expr).ok_or("nonliteral metric declaration")?}));
                 }
                 _ => {}
@@ -410,7 +404,9 @@ fn run() -> Result<Value, Error> {
     )
 }
 
+#[path = "../tests/support_profile.rs"]
+mod support_profile;
+
 fn main() -> ExitCode {
-    const CATALOGUE: cli_common::observation::OperationCatalogue = cli_common::observation::OperationCatalogue::new(&[]);
-    cli_common::run_stdout_json_command("observe-census", false, tracing::Level::WARN, CATALOGUE, run)
+    cli_common::run_stdout_json_command("observe-census", false, tracing::Level::WARN, &support_profile::PROFILE, run)
 }

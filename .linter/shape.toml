@@ -1,4 +1,4 @@
-namespace = "org.peer-network.pn-common.linter.shape"
+namespace = "pn-common.linter.shape"
 version = [1, 0, 0]
 
 universe = "tracked-exclusive"

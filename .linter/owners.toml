@@ -1,11 +1,9 @@
-namespace = "org.peer-network.pn-common.linter.owners"
+namespace = "pn-common.linter.owners"
 version = [1, 0, 0]
 root_owner = "PNCOMMON"
 
-owners = ["PNCOMMON", "CLICOMMON", "TESTKIT", "PEERNETWORK", "DESCRIPTORWALLET"]
+owners = ["PNCOMMON", "CLICOMMON", "TESTKIT"]
 imports = [
-  { owner = "PEERNETWORK", registry = ".linter/imports/peer-network.toml" },
-  { owner = "DESCRIPTORWALLET", registry = ".linter/imports/descriptor-wallet.toml" },
 ]
 partitions = [
   { name = "root", owner = "PNCOMMON", pattern = '( %s".gitignore" / %s"AGENTS.md" / %s"Cargo.toml" / %s"Cargo.lock" / %s"CONTRIBUTING.md" / %s"README.md" / %s"LICENSE-CODE" / %s"LICENSE-DOCS" / %s"rust-toolchain.toml" / %s"rustfmt.toml" / %s"clippy.toml" )' },
@@ -18,10 +16,6 @@ partitions = [
   { name = "testkit", owner = "TESTKIT", pattern = '%s"packages/testkit/" *VCHAR' },
 ]
 may_cite = [
-  { owner = "PNCOMMON", target = "PEERNETWORK" },
-  { owner = "CLICOMMON", target = "PEERNETWORK" },
-  { owner = "TESTKIT", target = "PEERNETWORK" },
-  { owner = "PNCOMMON", target = "DESCRIPTORWALLET" },
   { owner = "PNCOMMON", target = "CLICOMMON" },
   { owner = "PNCOMMON", target = "TESTKIT" },
   { owner = "CLICOMMON", target = "PNCOMMON" },

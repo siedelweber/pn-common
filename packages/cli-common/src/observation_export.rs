@@ -1,6 +1,6 @@
-//! Bounded SDK bridge for (´[PEERNETWORK-proposal:observe:export]´).
+//! Bounded SDK bridge for (´def:cli:export-identity´).
 //! Export credentials stay outside the SDK's ordinary endpoint and header types.
-//! Transport implementations require the admission in (´[PEERNETWORK-inv:observe:secret-boundary]´).
+//! Transport implementations require the admission in (´inv:cli:protected-carriers´).
 
 use std::fmt;
 use std::future::Future;
@@ -60,7 +60,7 @@ pub struct ExportConfig {
 struct Client(Arc<ExportConfig>);
 impl HttpClient for Client {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn send_bytes<'life0, 'async_trait>(
         &'life0 self,
         request: Request<Bytes>,
@@ -82,27 +82,27 @@ impl HttpClient for Client {
 struct Reader(Arc<ManualReader>);
 impl MetricReader for Reader {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn register_pipeline(&self, pipeline: Weak<Pipeline>) {
         self.0.register_pipeline(pipeline);
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn collect(&self, metrics: &mut ResourceMetrics) -> OTelSdkResult {
         self.0.collect(metrics)
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn force_flush(&self) -> OTelSdkResult {
         self.0.force_flush()
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
         self.0.shutdown_with_timeout(timeout)
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn temporality(&self, kind: InstrumentKind) -> Temporality {
         self.0.temporality(kind)
     }
@@ -120,29 +120,29 @@ struct Processor {
 }
 impl SpanProcessor for Processor {
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_start(&self, _: &mut Span, _: &opentelemetry::Context) {}
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn on_end(&self, span: SpanData) {
         if self.sender.try_send(Message::Span(Box::new(span))).is_err() {
             self.lost.fetch_add(1, Ordering::Relaxed);
         }
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn force_flush(&self) -> OTelSdkResult {
         Ok(())
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
         Ok(())
     }
 }
 
 pub(super) struct Bridge {
-    identity: Option<crate::observation::ExportIdentity>,
+    identity: crate::observation::ExportIdentity,
     pub(super) meter_provider: SdkMeterProvider,
     tracer_provider: SdkTracerProvider,
     sender: mpsc::SyncSender<Message>,
@@ -159,7 +159,7 @@ pub(super) struct Bridge {
 impl Bridge {
     pub(super) fn new(
         config: ExportConfig,
-        identity: Option<crate::observation::ExportIdentity>,
+        identity: crate::observation::ExportIdentity,
     ) -> Result<Self, crate::observation::BootstrapError> {
         // Acquisition wraps the owned environment buffer immediately; only presence
         // is examined, and dependency builders never see a private header value.
@@ -186,10 +186,7 @@ impl Bridge {
             .build()
             .map_err(|error| crate::observation::ObserverUnavailable::Exporter(error.to_string()))?;
         let resource = opentelemetry_sdk::Resource::builder_empty()
-            .with_attribute(KeyValue::new(
-                "service.name",
-                identity.map_or("peer-network-command", |value| value.service),
-            ))
+            .with_attribute(KeyValue::new("service.name", identity.service))
             .build();
         span_exporter.set_resource(&resource);
         let reader = Reader(Arc::new(ManualReader::default()));
@@ -266,12 +263,10 @@ impl Bridge {
     }
 
     pub(super) fn meter(&self) -> opentelemetry::metrics::Meter {
-        self.meter_provider
-            .meter(self.identity.map_or("peer-network-observation", |value| value.meter_scope))
+        self.meter_provider.meter(self.identity.meter_scope)
     }
     pub(super) fn tracer(&self) -> opentelemetry_sdk::trace::SdkTracer {
-        self.tracer_provider
-            .tracer(self.identity.map_or("peer-network-observation", |value| value.tracer_scope))
+        self.tracer_provider.tracer(self.identity.tracer_scope)
     }
     // The production adapter receives only a completely serialized, size-checked
     // record. The unrestricted tracing adapter is confined to compatibility tests.
@@ -281,22 +276,11 @@ impl Bridge {
             self.lost.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let attribution = self.identity.map(|value| value.delivery);
-        let mut delivery = self
-            .tracer()
-            .start(attribution.map_or("proposal:observe:export", |value| value.span_name));
-        delivery.set_attribute(KeyValue::new(
-            "claim_owner",
-            attribution.map_or("PEERNETWORK", |value| value.claim_owner),
-        ));
-        delivery.set_attribute(KeyValue::new(
-            "claim_label",
-            attribution.map_or("proposal:observe:export", |value| value.claim_label),
-        ));
-        delivery.set_attribute(KeyValue::new(
-            "execution_owner",
-            attribution.map_or("CLICOMMON", |value| value.execution_owner),
-        ));
+        let attribution = self.identity.delivery;
+        let mut delivery = self.tracer().start(attribution.span_name);
+        delivery.set_attribute(KeyValue::new("claim_owner", attribution.claim_owner));
+        delivery.set_attribute(KeyValue::new("claim_label", attribution.claim_label));
+        delivery.set_attribute(KeyValue::new("execution_owner", attribution.execution_owner));
         delivery.set_attribute(KeyValue::new("record.json", record.to_owned()));
         delivery.set_attribute(KeyValue::new(
             "duration_semantics",

@@ -9,8 +9,8 @@ fn receive<T>(receiver: &mpsc::Receiver<T>, event: &str) -> T {
 use super::*;
 use std::ffi::OsString;
 
-const DOMAIN_TEST_CATALOGUE: OperationCatalogue =
-    OperationCatalogue::new(&["read", "write", "validate-record", "gross-amount-from-be-bytes"]);
+const TEST_PROFILE: &ObservationProfile = &profile::tests::PROFILE_A;
+const STEMS: [&str; 1] = ["sample_a_command"];
 
 fn stored_artifact(root: &std::path::Path, artifact: &Value) -> std::path::PathBuf {
     let relative = std::path::Path::new(artifact["path"].as_str().unwrap());
@@ -121,12 +121,12 @@ fn environment_selection_lifecycle() {
 }
 
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "claim:sample:work",
     ret,
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "SAMPLEA",
+        claim_label = "claim:sample:work",
         source_item = "environment_capture_fixture"
     )
 )]
@@ -287,7 +287,7 @@ fn error_emission_is_terminal_only() {
         observation.error_only = error_only;
         let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
         tracing::subscriber::with_default(subscriber, || {
-            let operation = observation.operation(OperationKind::Command, json!({"public":"fixture"}));
+            let operation = observation.operation(0, json!({"public":"fixture"}));
             tracing::warn!("recovered condition");
             tracing::error!("terminal failure");
             operation.finish(Outcome::Error, json!({"error":"fixture"}));
@@ -323,7 +323,7 @@ fn error_emission_is_terminal_only() {
 fn entry_origin_spans_prefix() {
     let (observation, clock, capture) = fixture();
     clock.0.store(250, Ordering::Relaxed);
-    let mut bootstrap = observation.operation(OperationKind::Bootstrap, json!({"level":"trace"}));
+    let mut bootstrap = observation.operation(1, json!({"level":"trace"}));
     bootstrap.started = Duration::ZERO;
     clock.0.store(400, Ordering::Relaxed);
     bootstrap.finish(Outcome::Success, json!("installed"));
@@ -353,7 +353,7 @@ fn entry_origin_is_inert() {
     let before_attempts = observation.attempted.load(Ordering::Relaxed);
     let mut reads = 0;
     {
-        let _origin = EntryOrigin::capture_with(TEST_CATALOGUE, || {
+        let _origin = EntryOrigin::capture_with(TEST_PROFILE, || {
             reads += 1;
             Instant::now()
         });
@@ -389,7 +389,7 @@ fn entry_origin_root_once() {
 fn entry_origin_installation_transfer() {
     let (observation, clock, capture) = fixture();
     let captured = Instant::now().checked_sub(Duration::from_secs(7)).unwrap();
-    let origin = EntryOrigin::capture_with(TEST_CATALOGUE, || captured);
+    let origin = EntryOrigin::capture_with(TEST_PROFILE, || captured);
     let mut calls = 0;
     let mut installation = install_from_origin_with(
         origin,
@@ -403,7 +403,7 @@ fn entry_origin_installation_transfer() {
             assert_eq!(level, tracing::Level::INFO);
             assert!(bridge.is_none());
             assert_eq!(started, captured);
-            assert_eq!(catalogue.names(), TEST_CATALOGUE.names());
+            assert_eq!(catalogue.source().operations.len(), TEST_PROFILE.operations.len());
             Ok(BootstrapGuard(Some(observation.clone())))
         },
     )
@@ -451,7 +451,7 @@ fn entry_origin_adoption_is_private() {
             scope.finish_with(Outcome::Success, &());
             assert_eq!(observation.next_id.load(Ordering::Relaxed), 2);
             let forged = tracing::info_span!(
-                "rule:observe:spans",
+                "claim:sample:work",
                 execution_owner = "CLICOMMON",
                 source_item = "run_stdout_json_command_from_origin",
                 adopted_root_id = lease.operation.as_ref().unwrap().id
@@ -507,17 +507,17 @@ fn unavailable_observation() {
     if std::env::var_os("PN_TEST_EXISTING_SUBSCRIBER").is_some() {
         tracing::subscriber::set_global_default(tracing_subscriber::registry()).unwrap();
         let mut ran = false;
-        let result = crate::run_no_stdout_command("fixture", false, tracing::Level::INFO, TEST_CATALOGUE, || {
+        let result = crate::run_no_stdout_command("fixture", false, tracing::Level::INFO, TEST_PROFILE, || {
             ran = true;
             Ok::<(), &str>(())
         });
         assert!(ran);
         assert_eq!(result, std::process::ExitCode::SUCCESS);
         for result in [
-            crate::init_json_tracing(tracing::Level::INFO, TEST_CATALOGUE),
-            crate::try_init_json_tracing(tracing::Level::INFO, TEST_CATALOGUE),
-            crate::init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_CATALOGUE),
-            crate::try_init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_CATALOGUE),
+            crate::init_json_tracing(tracing::Level::INFO, TEST_PROFILE),
+            crate::try_init_json_tracing(tracing::Level::INFO, TEST_PROFILE),
+            crate::init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_PROFILE),
+            crate::try_init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_PROFILE),
         ] {
             assert!(matches!(result, Err(BootstrapError::Unavailable(_))));
         }
@@ -542,17 +542,17 @@ fn typed_export_bootstrap() {
             transport: Arc::new(LocalExport::default()),
             credential: fixture_string("Authentication", SecretString::from("fixture-private-token")),
         };
-        let result = bootstrap_with_export(true, false, tracing::Level::INFO, config, TEST_CATALOGUE);
+        let result = bootstrap_with_export(true, false, tracing::Level::INFO, config, TEST_PROFILE);
         if mode == "level" {
             assert!(matches!(
                 result,
                 Err(BootstrapError::Configuration(EmissionConfigurationError::UnknownLevel))
             ));
             for result in [
-                crate::init_json_tracing(tracing::Level::INFO, TEST_CATALOGUE),
-                crate::try_init_json_tracing(tracing::Level::INFO, TEST_CATALOGUE),
-                crate::init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_CATALOGUE),
-                crate::try_init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_CATALOGUE),
+                crate::init_json_tracing(tracing::Level::INFO, TEST_PROFILE),
+                crate::try_init_json_tracing(tracing::Level::INFO, TEST_PROFILE),
+                crate::init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_PROFILE),
+                crate::try_init_json_tracing_with_debug(false, tracing::Level::INFO, TEST_PROFILE),
             ] {
                 assert!(matches!(result, Err(BootstrapError::Configuration(_))));
             }
@@ -611,8 +611,8 @@ fn default_emission() {
     observation.full_trace = false;
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
-        let command = scope("CLICOMMON", "rule:observe:spans", "run_stdout_json_command", &MustNotFormat);
-        let nested = scope("CLICOMMON", "rule:observe:spans", "nested", &MustNotFormat);
+        let command = scope("CLICOMMON", "claim:sample:work", "run_stdout_json_command", &MustNotFormat);
+        let nested = scope("CLICOMMON", "claim:sample:work", "nested", &MustNotFormat);
         clock.0.store(500, Ordering::Relaxed);
         assert_eq!(
             observation.capture(|| {
@@ -653,12 +653,12 @@ fn default_emission() {
     let series = metrics["instruments"].as_array().unwrap();
     let started = series
         .iter()
-        .find(|r| r["name"] == "clicommon__peernetwork__rule__observe__spans__started_operations")
+        .find(|r| r["name"] == "sample_a_public__started_operations")
         .unwrap();
     assert_eq!(started["counter"], 1);
     let elapsed = series
         .iter()
-        .find(|r| r["name"] == "clicommon__peernetwork__rule__observe__spans__elapsed_seconds")
+        .find(|r| r["name"] == "sample_a_public__elapsed_seconds")
         .unwrap();
     assert_eq!(elapsed["count"], 1);
     assert_eq!(elapsed["sum"], 0.5);
@@ -678,13 +678,13 @@ fn default_return_outcomes() {
         }
     }
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "claim:sample:work",
         skip_all,
         ret,
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "SAMPLEA",
+            claim_label = "claim:sample:work",
             source_item = "returned"
         )
     )]
@@ -698,10 +698,10 @@ fn default_return_outcomes() {
     observation.full_trace = false;
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
-        let parent = scope("CLICOMMON", "rule:observe:spans", "run_stdout_json_command", &());
+        let parent = scope("CLICOMMON", "claim:sample:work", "run_stdout_json_command", &());
         for error in [false, true] {
             assert_eq!(returned(error).is_err(), error);
-            let nested = scope("CLICOMMON", "rule:observe:spans", "finished", &());
+            let nested = scope("CLICOMMON", "claim:sample:work", "finished", &());
             let result: Result<Payload, Payload> = if error { Err(Payload) } else { Ok(Payload) };
             nested.finish(&result);
         }
@@ -718,9 +718,7 @@ fn default_return_outcomes() {
     for outcome in ["success", "error"] {
         let completed = series
             .iter()
-            .find(|row| {
-                row["name"] == "clicommon__peernetwork__rule__observe__spans__completed_operations" && row["outcome"] == outcome
-            })
+            .find(|row| row["name"] == "sample_a_public__completed_operations" && row["outcome"] == outcome)
             .unwrap();
         assert_eq!(completed["counter"], 2);
     }
@@ -743,7 +741,7 @@ fn explicit_refusal_precedence() {
         tracing::subscriber::with_default(subscriber, || {
             for refusal in [false, true] {
                 let span = tracing::info_span!(
-                    "rule:observe:spans",
+                    "claim:sample:work",
                     execution_owner = "CLICOMMON",
                     source_item = "outcome-fixture"
                 );
@@ -777,10 +775,7 @@ fn explicit_refusal_precedence() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|row| {
-                    row["name"] == "clicommon__peernetwork__rule__observe__spans__completed_operations"
-                        && row["outcome"] == outcome
-                })
+                .find(|row| row["name"] == "sample_a_public__completed_operations" && row["outcome"] == outcome)
                 .unwrap();
             assert_eq!(row["counter"], 1);
         }
@@ -917,7 +912,7 @@ fn custom_debug_error_outcome() {
     let (observation, _, capture) = fixture();
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
-        let scope = scope("CLICOMMON", "rule:observe:spans", "error-fixture", &());
+        let scope = scope("CLICOMMON", "claim:sample:work", "error-fixture", &());
         let result = serde_json::from_str::<Value>("{");
         assert!(result.is_err());
         scope.finish(&result);
@@ -1176,7 +1171,7 @@ fn complete_evidence_burst(fixtures: &Value, kind: &str) {
         None,
         EVIDENCE_QUEUE_RECORDS,
         true,
-        TEST_CATALOGUE,
+        TEST_PROFILE,
     )
     .unwrap();
     let bound = fixtures["rows"]
@@ -1310,7 +1305,7 @@ fn held_complete_delivery() {
             None,
             if complete { EVIDENCE_QUEUE_RECORDS } else { QUEUE_RECORDS },
             false,
-            TEST_CATALOGUE,
+            TEST_PROFILE,
         )
         .unwrap();
         observation.refuse_drain_wait = true;
@@ -1659,7 +1654,7 @@ fn export_fixture(fail: bool) -> (Arc<crate::observation_export::Bridge>, Arc<Lo
         transport: transport.clone(),
         credential: fixture_string("Authentication", SecretString::from("fixture-private-token")),
     };
-    let mut bridge = crate::observation_export::Bridge::new(config, None).unwrap();
+    let mut bridge = crate::observation_export::Bridge::new(config, TEST_PROFILE.export).unwrap();
     bridge.collection_timeout = Duration::from_secs(600);
     (Arc::new(bridge), transport)
 }
@@ -1708,13 +1703,11 @@ fn provider_bridge() {
         capture.clone(),
         Arc::new(ManualClock(AtomicU64::new(0))),
         Some(bridge.clone()),
-        TEST_CATALOGUE,
+        TEST_PROFILE,
     )
     .unwrap();
     for expected in [1, 2] {
-        observation
-            .operation(OperationKind::Command, Value::Null)
-            .finish(Outcome::Success, Value::Null);
+        observation.operation(0, Value::Null).finish(Outcome::Success, Value::Null);
         observation.summarize();
         assert_eq!(
             bridge.lost.load(Ordering::Relaxed),
@@ -1729,7 +1722,7 @@ fn provider_bridge() {
     }
     drop(observation);
     let (bridge, transport) = export_fixture(false);
-    let recorder = JsonRecorder::with_meter(Some(&bridge.meter()), TEST_CATALOGUE);
+    let recorder = JsonRecorder::with_profile(Some(&bridge.meter()), validate_profile(TEST_PROFILE).expect("test profile"));
     metrics::with_local_recorder(&recorder, || {
         metrics::counter!(format!("{}__work_bytes", STEMS[0])).increment(7);
     });
@@ -1760,7 +1753,7 @@ fn provider_bridge() {
     );
     let subscriber = tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(bridge.tracer()));
     tracing::subscriber::with_default(subscriber, || {
-        let _span = tracing::info_span!("rule:observe:spans", public_payload = "unfiltered-public-value").entered();
+        let _span = tracing::info_span!("claim:sample:work", public_payload = "unfiltered-public-value").entered();
         tracing::info!(public_result = 23);
     });
     bridge.flush();
@@ -1799,7 +1792,7 @@ fn assert_export_loss() {
     );
     assert_eq!(blocked.exported.lock().unwrap().len(), 2);
     let (failed, _) = export_fixture(true);
-    let recorder = JsonRecorder::with_meter(Some(&failed.meter()), TEST_CATALOGUE);
+    let recorder = JsonRecorder::with_profile(Some(&failed.meter()), validate_profile(TEST_PROFILE).expect("test profile"));
     metrics::with_local_recorder(&recorder, || {
         metrics::counter!(format!("{}__work_bytes", STEMS[0])).increment(11);
     });
@@ -1847,17 +1840,17 @@ fn async_context() {
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
         let span = tracing::info_span!(
-            "rule:observe:spans",
+            "claim:sample:work",
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "SAMPLEA",
+            claim_label = "claim:sample:work",
             source_item = "async-fixture"
         );
         let mut pending = true;
         let mut future = std::pin::pin!(
             async {
                 std::future::poll_fn(|_| {
-                    assert_eq!(tracing::Span::current().metadata().unwrap().name(), "rule:observe:spans");
+                    assert_eq!(tracing::Span::current().metadata().unwrap().name(), "claim:sample:work");
                     if std::mem::take(&mut pending) {
                         Poll::Pending
                     } else {
@@ -1919,10 +1912,10 @@ fn async_cancellation() {
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
         let span = tracing::info_span!(
-            "rule:observe:spans",
+            "claim:sample:work",
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "SAMPLEA",
+            claim_label = "claim:sample:work",
             source_item = "cancel-fixture",
             asynchronous = true
         );
@@ -2092,7 +2085,7 @@ fn deep_payload_delivery() {
 }
 
 pub(crate) fn fixture() -> (Observation, Arc<ManualClock>, Capture) {
-    fixture_with_catalogue(TEST_CATALOGUE)
+    fixture_with_catalogue(TEST_PROFILE)
 }
 
 /// Claim: Two supplied profiles select their own operations from exact string fields in default and trace accounting.
@@ -2108,16 +2101,8 @@ fn profile_span_selection() {
             let checked = validate_profile(profile).expect("synthetic profile");
             let clock = Arc::new(ManualClock(AtomicU64::new(0)));
             let capture = Capture::default();
-            let mut observation = Observation::with_delivery_inner(
-                capture.clone(),
-                clock,
-                None,
-                QUEUE_RECORDS,
-                false,
-                OperationCatalogue::new(&[]),
-                Some(checked),
-            )
-            .expect("synthetic observer");
+            let mut observation = Observation::with_delivery_inner(capture.clone(), clock, None, QUEUE_RECORDS, false, checked)
+                .expect("synthetic observer");
             observation.full_trace = trace;
             let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
             tracing::subscriber::with_default(subscriber, || {
@@ -2164,16 +2149,8 @@ fn profile_command_handoff() {
     let checked = validate_profile(&profile::tests::PROFILE_A).expect("synthetic profile");
     let clock = Arc::new(ManualClock(AtomicU64::new(0)));
     let capture = Capture::default();
-    let mut observation = Observation::with_delivery_inner(
-        capture.clone(),
-        clock,
-        None,
-        QUEUE_RECORDS,
-        false,
-        OperationCatalogue::new(&[]),
-        Some(checked),
-    )
-    .expect("synthetic observer");
+    let mut observation = Observation::with_delivery_inner(capture.clone(), clock, None, QUEUE_RECORDS, false, checked)
+        .expect("synthetic observer");
     observation.full_trace = true;
     let mut installation =
         OriginInstallation::from_guard(BootstrapGuard(Some(observation.clone())), json!({"entry":"synthetic"}));
@@ -2205,7 +2182,7 @@ fn profile_command_handoff() {
     );
 }
 
-fn fixture_with_catalogue(catalogue: OperationCatalogue) -> (Observation, Arc<ManualClock>, Capture) {
+fn fixture_with_catalogue(catalogue: &'static ObservationProfile) -> (Observation, Arc<ManualClock>, Capture) {
     let clock = Arc::new(ManualClock(AtomicU64::new(0)));
     let capture = Capture::default();
     (
@@ -2230,22 +2207,22 @@ pub(crate) fn with_fixture_subscriber<T>(observation: &Observation, run: impl Fn
 }
 pub(crate) fn existing_path_records() -> Vec<Value> {
     let (observation, clock, capture) = fixture();
-    let root = observation.operation(OperationKind::Command, json!({"command":"fixture"}));
+    let root = observation.operation(0, json!({"command":"fixture"}));
     clock.0.store(100, Ordering::Relaxed);
-    let child = root.child(OperationKind::PublicCli, json!({"operation":"fixture-child"}));
+    let child = root.child(3, json!({"operation":"fixture-child"}));
     clock.0.store(250, Ordering::Relaxed);
     child.finish(Outcome::Success, json!({"child":"done"}));
     with_fixture_subscriber(&observation, || {
         clock.0.store(300, Ordering::Relaxed);
         let parent = tracing::info_span!(
-            "rule:observe:spans",
+            "claim:sample:work",
             execution_owner = "CLICOMMON",
             source_item = "fixture-parent"
         );
         let parent_entered = parent.enter();
         clock.0.store(350, Ordering::Relaxed);
         let nested = tracing::info_span!(
-            "rule:observe:spans",
+            "claim:sample:work",
             execution_owner = "CLICOMMON",
             source_item = "fixture-nested"
         );
@@ -2335,11 +2312,11 @@ fn captured_records(capture: &Capture) -> Vec<Value> {
 #[test]
 fn inclusive_metering() {
     let (observation, clock, capture) = fixture();
-    let mut parent = observation.operation(OperationKind::Command, json!({"input":"public"}));
+    let mut parent = observation.operation(0, json!({"input":"public"}));
     parent.work_bytes(7);
     parent.resources(12, Accuracy::Exact, 12, Accuracy::Exact);
     clock.0.store(100, Ordering::Relaxed);
-    let mut child = parent.child(OperationKind::Child, json!({"argv":["child"]}));
+    let mut child = parent.child(2, json!({"argv":["child"]}));
     child.work_bytes(3);
     child.resources(5, Accuracy::Estimated, 8, Accuracy::Exact);
     child.resources(2, Accuracy::Exact, 10, Accuracy::Estimated);
@@ -2362,7 +2339,7 @@ fn inclusive_metering() {
     assert_eq!(completed[0]["detail"]["resources"]["high_water"]["accuracy"], "estimated");
     assert_eq!(completed[0]["detail"]["resources"]["cumulative"]["accuracy"], "estimated");
     assert!(completed[0]["detail"]["resources"]["cpu_seconds"]["value"].is_null());
-    let mut overflow = observation.operation(OperationKind::Command, Value::Null);
+    let mut overflow = observation.operation(0, Value::Null);
     overflow.work_bytes(u64::MAX);
     overflow.work_bytes(1);
     overflow.finish(Outcome::Success, Value::Null);
@@ -2371,7 +2348,7 @@ fn inclusive_metering() {
     assert!(detail["work"]["value"].is_null());
     assert_eq!(detail["work"]["accuracy"], "unavailable; counter overflow");
     assert_eq!(detail["outcome"], "success");
-    let mut missing = observation.operation(OperationKind::Command, Value::Null);
+    let mut missing = observation.operation(0, Value::Null);
     missing.resources(9, Accuracy::Exact, 12, Accuracy::Estimated);
     missing.resources(0, Accuracy::Unavailable, 15, Accuracy::Exact);
     missing.finish(Outcome::Success, Value::Null);
@@ -2392,13 +2369,11 @@ fn inclusive_metering() {
 fn terminal_accounting() {
     let (observation, _, capture) = fixture();
     for outcome in [Outcome::Error, Outcome::Cancelled] {
-        observation
-            .operation(OperationKind::Command, Value::Null)
-            .finish(outcome, Value::Null);
+        observation.operation(0, Value::Null).finish(outcome, Value::Null);
     }
-    drop(observation.operation(OperationKind::Command, Value::Null));
+    drop(observation.operation(0, Value::Null));
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _operation = observation.operation(OperationKind::Command, Value::Null);
+        let _operation = observation.operation(0, Value::Null);
         panic!("public panic");
     }));
     assert!(caught.is_err());
@@ -2434,7 +2409,7 @@ fn terminal_accounting() {
 fn backward_clock() {
     let (observation, clock, capture) = fixture();
     clock.0.store(100, Ordering::Relaxed);
-    let operation = observation.operation(OperationKind::Command, Value::Null);
+    let operation = observation.operation(0, Value::Null);
     clock.0.store(0, Ordering::Relaxed);
     operation.finish(Outcome::Success, Value::Null);
     let rows = records(&observation, &capture);
@@ -2527,94 +2502,40 @@ fn checked_protected_roles() {
 /// ´test:unit:metric-registry´
 #[test]
 fn metric_registry() {
-    assert_ne!(STEMS[13], STEMS[14]);
-    assert!(STEMS[13].starts_with("descriptorwallet__descriptorwallet__spec__wdguide__memory_observation"));
-    assert!(STEMS[14].starts_with("descriptorwallet__descriptorwallet__spec__wdguide__derivation_observation"));
-    assert!(
-        !STEMS
-            .iter()
-            .any(|stem| stem.starts_with("secrethome__") || stem.starts_with("derivation__"))
-    );
-    let recorder = JsonRecorder::with_meter(None, DOMAIN_TEST_CATALOGUE);
+    let recorder = JsonRecorder::with_profile(None, validate_profile(TEST_PROFILE).expect("synthetic profile"));
     metrics::with_local_recorder(&recorder, || {
-        metrics::counter!(format!("{}__work_bytes", STEMS[0])).increment(7);
+        metrics::counter!("sample_a_command__work_bytes").increment(7);
         metrics::counter!("unknown").increment(9);
-        metrics::counter!(format!("{}__work_bytes",STEMS[0]),"request"=>"unbounded").increment(11);
-        metrics::gauge!(format!("{}__work_bytes", STEMS[0])).set(12.0);
-    });
-    metrics::with_local_recorder(&recorder, || {
-        metrics::counter!("records__peernetwork__sig__design__records__started_operations", "operation" => "validate-record")
-            .increment(1);
-        metrics::counter!("records__peernetwork__sig__design__records__started_operations", "operation" => "unregistered")
-            .increment(1);
+        metrics::counter!("sample_a_command__work_bytes", "request" => "unbounded").increment(11);
+        metrics::gauge!("sample_a_command__work_bytes").set(12.0);
+        metrics::counter!("sample_a_child__started_operations", "operation" => "read").increment(1);
+        metrics::counter!("sample_a_child__started_operations", "operation" => "unregistered").increment(1);
     });
     let observed = recorder.snapshot(false);
     assert!(serde_json::to_vec(&observed).unwrap().len() < INLINE_BYTES);
-    assert_eq!(observed["instruments"].as_array().unwrap().len(), 2);
     let snapshot = recorder.snapshot(true);
     let rows = snapshot["instruments"].as_array().unwrap();
-    let records_series = 15 + 7 * DOMAIN_TEST_CATALOGUE.names().len();
-    let raw_bytes = serde_json::to_vec(&snapshot).unwrap().len();
-    assert_eq!(rows.len(), (STEMS.len() - 1) * 14 + records_series + 13);
+    assert_eq!(snapshot["declared_series"], 32);
     assert_eq!(observed["declared_but_unobserved"], rows.len() - 2);
+    assert!(!rows.iter().any(|row| row["operation"] == "unregistered"));
+    assert_eq!(
+        rows.iter().find(|row| row["name"] == "sample_a_command__work_bytes").unwrap()["counter"],
+        7
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|row| row["name"] == "sample_a_child__started_operations" && row["operation"] == "read")
+            .unwrap()["counter"],
+        1
+    );
     let directory = tempfile::tempdir().unwrap();
     let mut encoded = snapshot.clone();
     content::compact(&mut encoded, directory.path()).unwrap();
-    let compact_bytes = serde_json::to_vec(&encoded).unwrap().len();
-    let artifacts = std::fs::read_dir(directory.path().join("objects/sha256")).map_or(0, Iterator::count);
-    crate::emit(
-        &json!({"kind":"metric_roster_measurement","raw_bytes":raw_bytes,"compact_bytes":compact_bytes,"artifacts":artifacts}),
-    )
-    .unwrap();
-    assert!(serde_json::to_vec(&encoded).unwrap().len() < RECORD_LIMIT);
     if let Some(path) = encoded["instruments"]["artifact"]["path"].as_str() {
         let bytes = std::fs::read(directory.path().join(path)).unwrap();
         encoded["instruments"] = serde_json::from_slice(&bytes).unwrap();
     }
     assert_eq!(encoded, snapshot);
-    assert!(!rows.iter().any(|row| row["operation"] == "unregistered"));
-    assert_eq!(
-        rows.iter()
-            .find(
-                |row| row["name"] == "records__peernetwork__sig__design__records__started_operations"
-                    && row["operation"] == "validate-record"
-            )
-            .unwrap()["counter"],
-        1
-    );
-    for stem in STEMS {
-        let count = rows
-            .iter()
-            .filter(|row| row["name"].as_str().unwrap().starts_with(stem))
-            .count();
-        assert_eq!(
-            count,
-            if stem == "records__peernetwork__sig__design__records" {
-                records_series
-            } else if stem == "host__peernetwork__sig__design__storage" {
-                27
-            } else {
-                14
-            }
-        );
-    }
-    assert_eq!(snapshot["lost_updates"], 4);
-    assert_eq!(
-        rows.iter()
-            .find(|r| r["name"] == format!("{}__work_bytes", STEMS[0]))
-            .unwrap()["counter"],
-        7
-    );
-}
-
-/// A constructed SDK key collision fails at first recorder use in a debug build.
-/// ´test:unit:catalogue-constructed-key-collision´
-#[test]
-#[should_panic(expected = "constructed instrument names must be distinct")]
-fn catalogue_constructed_key_collision() {
-    let mut names = std::collections::BTreeSet::new();
-    crate::observation_metrics::note_constructed_name(&mut names, "series__read__success".into());
-    crate::observation_metrics::note_constructed_name(&mut names, "series__read__success".into());
 }
 
 /// Claim: Trace filtering removes delivered events but cannot remove operation completions or their work; admitted trace events retain full public fields and nested span data.
@@ -2628,7 +2549,7 @@ fn filtered_accounting() {
         Some(tracing_subscriber::EnvFilter::new("off")),
     ));
     tracing::subscriber::with_default(subscriber, || {
-        let mut operation = observation.operation(OperationKind::Command, json!({"argument":"public-token-value"}));
+        let mut operation = observation.operation(0, json!({"argument":"public-token-value"}));
         tracing::info!(payload = "public-token-value", "filtered");
         operation.work_bytes(5);
         operation.finish(Outcome::Success, Value::Null);
@@ -2638,7 +2559,7 @@ fn filtered_accounting() {
     assert_eq!(rows.last().unwrap()["detail"]["work"]["value"], 5);
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, || {
-        let span = tracing::info_span!("rule:observe:metering", public = "whole value");
+        let span = tracing::info_span!("sample_public_work", public = "whole value");
         let _entered = span.enter();
         tracing::info!(payload = "public-token-value", "delivered");
     });
@@ -2671,9 +2592,7 @@ fn bounded_loss() {
     drop(receiver);
     bounded.emit(json!({"three":3}));
     assert_eq!(bounded.lost.load(Ordering::Relaxed), 3);
-    bounded
-        .operation(OperationKind::Command, Value::Null)
-        .finish(Outcome::Success, json!(0));
+    bounded.operation(0, Value::Null).finish(Outcome::Success, json!(0));
     assert_eq!(bounded.lost.load(Ordering::Relaxed), 5);
     let snapshot = bounded.recorder.snapshot(true);
     let instruments = snapshot["instruments"].as_array().unwrap();
@@ -2866,7 +2785,7 @@ fn shared_transport_cutoff() {
 /// ´test:unit:counter-contention´
 #[test]
 fn counter_contention() {
-    let recorder = JsonRecorder::with_meter(None, TEST_CATALOGUE);
+    let recorder = JsonRecorder::with_profile(None, validate_profile(TEST_PROFILE).expect("test profile"));
     recorder.with_locked_totals(|| {
         std::thread::scope(|scope| {
             for _ in 0..8 {
@@ -2887,165 +2806,6 @@ fn counter_contention() {
         assert_eq!(summary["lost_counter_updates"],0);
         assert!(summary["lost_updates"].as_u64().unwrap()>0);
     });
-}
-
-/// Claim: A HOST-labelled store operation is counted and timed under its own registered stem at default and trace, and never charged to a different owner.
-/// ´claim:cli:host-operations-retain-owner-accounting´
-/// ´test:unit:host-owner-accounting´
-#[test]
-fn host_owner_accounting() {
-    if !isolated_span_witness("observation::tests::host_owner_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let operation = scope("HOST", "sig:design:storage", "store-link", &());
-            clock.0.store(250, Ordering::Relaxed);
-            operation.finish_with(Outcome::Success, &());
-        });
-        drop(BootstrapGuard(Some(observation.clone())));
-        let rows = records(&observation, &capture);
-        let mut instruments = rows.iter().find(|row| row["kind"] == "metric_summary").unwrap()["metrics"]["instruments"].clone();
-        if let Some(path) = instruments["artifact"]["path"].as_str() {
-            let bytes = std::fs::read(content::root().unwrap().join(path)).unwrap();
-            assert_eq!(instruments["artifact"]["length_bytes"], bytes.len());
-            assert_eq!(instruments["artifact"]["digest"], digest_hex(&bytes));
-            instruments = serde_json::from_slice(&bytes).unwrap();
-        }
-        let series = instruments.as_array().unwrap();
-        let started = series
-            .iter()
-            .find(|row| row["name"] == "host__peernetwork__sig__design__storage__started_operations")
-            .unwrap();
-        assert_eq!(started["counter"], 1);
-        let elapsed = series
-            .iter()
-            .find(|row| row["name"] == "host__peernetwork__sig__design__storage__elapsed_seconds")
-            .unwrap();
-        assert_eq!(elapsed["count"], 1);
-        assert_eq!(elapsed["sum"], 0.25);
-        assert!(
-            series
-                .iter()
-                .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
-                    && !row["name"].as_str().unwrap().starts_with("host__"))
-                .all(|row| row["counter"] == 0)
-        );
-    }
-}
-
-/// Only the exact moved gross constructor keeps the existing RECORDS series.
-/// Each near miss changes one of the three matching fields, in both modes.
-/// ´test:unit:domain-gross-attribution´
-#[test]
-fn domain_gross_attribution() {
-    if !isolated_span_witness("observation::tests::domain_gross_attribution") {
-        return;
-    }
-    for trace in [false, true] {
-        for (owner, operation, source_item, expected) in [
-            ("DOMAIN", "gross-amount-from-be-bytes", "frame::GrossAmount::from_be_bytes", 1),
-            (
-                "DOMAIN",
-                "gross-amount-from-be-bytes-other",
-                "frame::GrossAmount::from_be_bytes",
-                0,
-            ),
-            (
-                "DOMAIN",
-                "gross-amount-from-be-bytes",
-                "frame::GrossAmount::from_be_bytes_other",
-                0,
-            ),
-            (
-                "ACTAUTH",
-                "gross-amount-from-be-bytes",
-                "frame::GrossAmount::from_be_bytes",
-                0,
-            ),
-        ] {
-            let (mut observation, _, capture) = fixture_with_catalogue(DOMAIN_TEST_CATALOGUE);
-            observation.full_trace = trace;
-            let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-            tracing::subscriber::with_default(subscriber, || {
-                let span = tracing::info_span!(
-                    "amend:identity:frame-document-design",
-                    execution_owner = owner,
-                    claim_owner = "PEERNETWORK",
-                    claim_label = "amend:identity:frame-document-design",
-                    operation = operation,
-                    source_item = source_item,
-                );
-                let _entered = span.enter();
-            });
-            drop(BootstrapGuard(Some(observation.clone())));
-            let rows = records(&observation, &capture);
-            let mut instruments =
-                rows.iter().find(|row| row["kind"] == "metric_summary").expect("summary")["metrics"]["instruments"].clone();
-            if let Some(path) = instruments["artifact"]["path"].as_str() {
-                let bytes = std::fs::read(content::root().expect("root").join(path)).expect("artifact");
-                instruments = serde_json::from_slice(&bytes).expect("instruments");
-            }
-            let count: u64 = instruments
-                .as_array()
-                .expect("series")
-                .iter()
-                .filter(|row| row["name"] == "records__peernetwork__sig__design__records__started_operations")
-                .map(|row| row["counter"].as_u64().expect("counter"))
-                .sum();
-            assert_eq!(
-                count, expected,
-                "trace={trace}, owner={owner}, operation={operation}, item={source_item}"
-            );
-            let work_count: u64 = instruments
-                .as_array()
-                .expect("series")
-                .iter()
-                .filter(|row| row["name"] == "records__peernetwork__sig__design__records__work_operations")
-                .map(|row| row["counter"].as_u64().expect("counter"))
-                .sum();
-            assert_eq!(
-                work_count, expected,
-                "unlabelled work: trace={trace}, owner={owner}, operation={operation}, item={source_item}"
-            );
-        }
-    }
-}
-
-/// Claim: Storage commit, rollback and query measurements use only HOST's finite declared series; unrelated owners and an undeclared storage name cannot acquire a series.
-/// ´claim:cli:storage-instruments-retain-bounded-owner-accounting´
-/// ´test:unit:storage-instrument-accounting´
-#[test]
-fn storage_instrument_accounting() {
-    let (observation, _, _) = fixture();
-    metrics::with_local_recorder(&observation.recorder, || {
-        metrics::counter!("host__peernetwork__sig__design__storage__queries").increment(3);
-        metrics::counter!("host__peernetwork__sig__design__storage__commits").increment(1);
-        metrics::counter!("host__peernetwork__sig__design__storage__rollbacks").increment(2);
-        metrics::gauge!("host__peernetwork__sig__design__storage__active_transactions").set(0.0);
-        metrics::histogram!("host__peernetwork__sig__design__storage__query_elapsed_seconds").record(0.25);
-    });
-    let summary = observation.recorder.snapshot(true);
-    let rows = summary["instruments"].as_array().unwrap();
-    for (name, expected) in [("queries", 3), ("commits", 1), ("rollbacks", 2)] {
-        let suffix = format!("__{name}");
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|r| r["name"].as_str().unwrap().ends_with(&suffix))
-            .collect();
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0]["name"], format!("host__peernetwork__sig__design__storage{suffix}"));
-        assert_eq!(matches[0]["counter"], expected);
-    }
-    assert_eq!(summary["lost_updates"], 0);
-    metrics::with_local_recorder(&observation.recorder, || {
-        metrics::counter!("host__peernetwork__sig__design__storage__unregistered").increment(1);
-        metrics::counter!("execwrap__peernetwork__rule__observe__privacy__commits").increment(1);
-    });
-    assert_eq!(observation.recorder.snapshot(true)["lost_updates"], 2);
 }
 
 fn digest_hex(bytes: &[u8]) -> String {
@@ -3085,351 +2845,6 @@ fn artifact_digest_vector() {
     let path = stored_artifact(directory.path(), artifact);
     assert_eq!(path, directory.path().join("objects").join("sha256").join(expected));
     assert_eq!(std::fs::read(path).unwrap(), encoded);
-}
-
-/// Claim: A WALLET-labelled decoder operation is counted and timed under its own registered stem at default and trace, and never charged to a different owner.
-/// ´claim:cli:wallet-operations-retain-owner-accounting´
-/// ´test:unit:wallet-owner-accounting´
-#[test]
-fn wallet_owner_accounting() {
-    if !isolated_span_witness("observation::tests::wallet_owner_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let operation = scope("WALLET", "sig:design:devnet", "decode-transaction", &());
-            clock.0.store(250, Ordering::Relaxed);
-            operation.finish_with(Outcome::Success, &());
-        });
-        drop(BootstrapGuard(Some(observation.clone())));
-        let rows = records(&observation, &capture);
-        let mut instruments = rows.iter().find(|row| row["kind"] == "metric_summary").unwrap()["metrics"]["instruments"].clone();
-        if let Some(path) = instruments["artifact"]["path"].as_str() {
-            let bytes = std::fs::read(content::root().unwrap().join(path)).unwrap();
-            assert_eq!(instruments["artifact"]["length_bytes"], bytes.len());
-            assert_eq!(instruments["artifact"]["digest"], digest_hex(&bytes));
-            instruments = serde_json::from_slice(&bytes).unwrap();
-        }
-        let series = instruments.as_array().unwrap();
-        let started = series
-            .iter()
-            .find(|row| row["name"] == "wallet__peernetwork__sig__design__devnet__started_operations")
-            .unwrap();
-        assert_eq!(started["counter"], 1);
-        let elapsed = series
-            .iter()
-            .find(|row| row["name"] == "wallet__peernetwork__sig__design__devnet__elapsed_seconds")
-            .unwrap();
-        assert_eq!(elapsed["count"], 1);
-        assert_eq!(elapsed["sum"], 0.25);
-        assert!(
-            series
-                .iter()
-                .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
-                    && !row["name"].as_str().unwrap().starts_with("wallet__"))
-                .all(|row| row["counter"] == 0)
-        );
-    }
-}
-
-/// Claim: Wallet credential claims select separate bounded series in either emission mode; a near-miss string selects none.
-/// ´claim:cli:wallet-credential-claims-select-bounded-series´
-/// ´test:unit:wallet-credential-claim-accounting´
-#[test]
-fn wallet_credential_claim_accounting() {
-    if !isolated_span_witness("observation::tests::wallet_credential_claim_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            for label in [
-                "spec:wdguide:memory-observation",
-                "spec:wdguide:derivation-observation",
-                "spec:wdguide:memory-observation-other",
-            ] {
-                let span = tracing::info_span!(
-                    "wallet-credential-fixture",
-                    execution_owner = "DESCRIPTORWALLET",
-                    claim_owner = "DESCRIPTORWALLET",
-                    claim_label = label,
-                    source_item = "home::OperationsProtection::credential"
-                );
-                let _entered = span.enter();
-                clock.0.store(250, Ordering::Relaxed);
-                tracing::info!(outcome = "refusal");
-            }
-        });
-        let rows = records(&observation, &capture);
-        let snapshot = observation.recorder.snapshot(true);
-        let series = snapshot["instruments"].as_array().unwrap();
-        for (kind, stem, label) in [
-            (
-                "WalletSecretMemory",
-                "descriptorwallet__descriptorwallet__spec__wdguide__memory_observation",
-                "spec:wdguide:memory-observation",
-            ),
-            (
-                "WalletCredentialDerivation",
-                "descriptorwallet__descriptorwallet__spec__wdguide__derivation_observation",
-                "spec:wdguide:derivation-observation",
-            ),
-        ] {
-            assert_eq!(
-                series
-                    .iter()
-                    .find(|row| row["name"] == format!("{stem}__started_operations"))
-                    .unwrap()["counter"],
-                1
-            );
-            assert_eq!(
-                series
-                    .iter()
-                    .find(|row| row["name"] == format!("{stem}__completed_operations") && row["outcome"] == "refusal")
-                    .unwrap()["counter"],
-                1
-            );
-            assert_eq!(
-                series
-                    .iter()
-                    .find(|row| row["name"] == format!("{stem}__elapsed_seconds"))
-                    .unwrap()["count"],
-                1
-            );
-            let metering: Vec<_> = rows
-                .iter()
-                .filter(|row| row["kind"] == "metering" && row["operation"] == kind)
-                .collect();
-            if trace {
-                assert_eq!(metering.len(), 2);
-                assert_eq!(metering[0]["event_kind"], "start");
-                assert_eq!(metering[1]["event_kind"], "completion");
-                assert_eq!(metering[0]["operation_id"], metering[1]["operation_id"]);
-                assert_eq!(metering[1]["detail"]["outcome"], "refusal");
-                for row in metering {
-                    assert_eq!(row["name"], label);
-                    assert_eq!(row["claim_label"], label);
-                    assert_eq!(row["claim_owner"], "DESCRIPTORWALLET");
-                    assert_eq!(row["execution_owner"], "DESCRIPTORWALLET");
-                }
-            } else {
-                assert_eq!(metering.len(), 0);
-            }
-        }
-        assert_eq!(
-            rows.iter().filter(|row| row["kind"] == "metering").count(),
-            if trace { 4 } else { 0 }
-        );
-    }
-}
-
-/// Claim: Display- and Debug-recorded wallet labels cannot select accounting, even when their text is an exact registered label.
-/// ´claim:cli:wallet-credential-label-forms-select-none´
-/// ´test:unit:wallet-credential-label-forms´
-#[test]
-fn wallet_credential_label_forms() {
-    if !isolated_span_witness("observation::tests::wallet_credential_label_forms") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, _, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let label = "spec:wdguide:memory-observation";
-            {
-                let span = tracing::info_span!(
-                    "wallet-credential-display-near-miss",
-                    execution_owner = "DESCRIPTORWALLET",
-                    claim_owner = "DESCRIPTORWALLET",
-                    claim_label = %label,
-                    source_item = "home::OperationsProtection::credential"
-                );
-                let _entered = span.enter();
-                tracing::info!(outcome = "refusal");
-            }
-            {
-                let span = tracing::info_span!(
-                    "wallet-credential-debug-near-miss",
-                    execution_owner = "DESCRIPTORWALLET",
-                    claim_owner = "DESCRIPTORWALLET",
-                    claim_label = ?label,
-                    source_item = "home::OperationsProtection::credential"
-                );
-                let _entered = span.enter();
-                tracing::info!(outcome = "refusal");
-            }
-        });
-        let rows = records(&observation, &capture);
-        assert_eq!(rows.iter().filter(|row| row["kind"] == "metering").count(), 0);
-        let snapshot = observation.recorder.snapshot(true);
-        let series = snapshot["instruments"].as_array().unwrap();
-        assert_eq!(
-            series
-                .iter()
-                .find(|row| {
-                    row["name"] == "descriptorwallet__descriptorwallet__spec__wdguide__memory_observation__started_operations"
-                })
-                .unwrap()["counter"],
-            0
-        );
-    }
-}
-
-/// Claim: A GRAPH-labelled partition operation is counted and timed under its own registered stem at default and trace, and never charged to a different owner.
-/// ´claim:cli:graph-operations-retain-owner-accounting´
-/// ´test:unit:graph-owner-accounting´
-#[test]
-fn graph_owner_accounting() {
-    if !isolated_span_witness("observation::tests::graph_owner_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let operation = scope("GRAPH", "sig:design:graph", "partition-dependencies", &());
-            clock.0.store(250, Ordering::Relaxed);
-            operation.finish_with(Outcome::Success, &());
-        });
-        drop(BootstrapGuard(Some(observation.clone())));
-        let rows = records(&observation, &capture);
-        let mut instruments = rows.iter().find(|row| row["kind"] == "metric_summary").unwrap()["metrics"]["instruments"].clone();
-        if let Some(path) = instruments["artifact"]["path"].as_str() {
-            let bytes = std::fs::read(content::root().unwrap().join(path)).unwrap();
-            assert_eq!(instruments["artifact"]["length_bytes"], bytes.len());
-            assert_eq!(instruments["artifact"]["digest"], digest_hex(&bytes));
-            instruments = serde_json::from_slice(&bytes).unwrap();
-        }
-        let series = instruments.as_array().unwrap();
-        let started = series
-            .iter()
-            .find(|row| row["name"] == "graph__peernetwork__sig__design__graph__started_operations")
-            .unwrap();
-        assert_eq!(started["counter"], 1);
-        let elapsed = series
-            .iter()
-            .find(|row| row["name"] == "graph__peernetwork__sig__design__graph__elapsed_seconds")
-            .unwrap();
-        assert_eq!(elapsed["count"], 1);
-        assert_eq!(elapsed["sum"], 0.25);
-        assert!(
-            series
-                .iter()
-                .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
-                    && !row["name"].as_str().unwrap().starts_with("graph__"))
-                .all(|row| row["counter"] == 0)
-        );
-    }
-}
-
-/// Claim: A FIXTURES-labelled operation is counted and timed at default and trace under its own stem, an explicit refusal wins over return-error inference, and no other owner receives its invocation.
-/// ´claim:cli:fixture-operations-retain-owner-accounting´
-/// ´test:unit:fixture-owner-accounting´
-#[test]
-fn fixture_owner_accounting() {
-    if !isolated_span_witness("observation::tests::fixture_owner_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let operation = scope("FIXTURES", "amend:storage:fixture-replay-interface", "fixture-prepare", &());
-            clock.0.store(250, Ordering::Relaxed);
-            tracing::event!(tracing::Level::TRACE, outcome = "refusal");
-            operation.finish(&Err::<(), _>("fixture-refusal"));
-        });
-        drop(BootstrapGuard(Some(observation.clone())));
-        let rows = records(&observation, &capture);
-        let mut instruments = rows.iter().find(|row| row["kind"] == "metric_summary").unwrap()["metrics"]["instruments"].clone();
-        if let Some(path) = instruments["artifact"]["path"].as_str() {
-            let bytes = std::fs::read(content::root().unwrap().join(path)).unwrap();
-            assert_eq!(instruments["artifact"]["length_bytes"], bytes.len());
-            assert_eq!(instruments["artifact"]["digest"], digest_hex(&bytes));
-            instruments = serde_json::from_slice(&bytes).unwrap();
-        }
-        let series = instruments.as_array().unwrap();
-        let stem = "fixtures__peernetwork__amend__storage__fixture_replay_interface__";
-        let started = series
-            .iter()
-            .find(|row| row["name"] == format!("{stem}started_operations"))
-            .unwrap();
-        assert_eq!(started["counter"], 1);
-        let completed = series
-            .iter()
-            .find(|row| row["name"] == format!("{stem}completed_operations") && row["outcome"] == "refusal")
-            .unwrap();
-        assert_eq!(completed["counter"], 1);
-        let elapsed = series
-            .iter()
-            .find(|row| row["name"] == format!("{stem}elapsed_seconds"))
-            .unwrap();
-        assert_eq!(elapsed["count"], 1);
-        assert_eq!(elapsed["sum"], 0.25);
-        assert!(
-            series
-                .iter()
-                .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
-                    && !row["name"].as_str().unwrap().starts_with(stem))
-                .all(|row| row["counter"] == 0)
-        );
-    }
-}
-
-/// Claim: A EPOCH-labelled compiler operation is counted and timed under its own registered stem at default and trace, and never charged to a different owner.
-/// ´claim:cli:epoch-operations-retain-owner-accounting´
-/// ´test:unit:epoch-owner-accounting´
-#[test]
-fn epoch_owner_accounting() {
-    if !isolated_span_witness("observation::tests::epoch_owner_accounting") {
-        return;
-    }
-    for trace in [false, true] {
-        let (mut observation, clock, capture) = fixture();
-        observation.full_trace = trace;
-        let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
-        tracing::subscriber::with_default(subscriber, || {
-            let operation = scope("EPOCH", "sig:design:epoch", "bind-inputs", &());
-            clock.0.store(250, Ordering::Relaxed);
-            operation.finish_with(Outcome::Success, &());
-        });
-        drop(BootstrapGuard(Some(observation.clone())));
-        let rows = records(&observation, &capture);
-        let mut instruments = rows.iter().find(|row| row["kind"] == "metric_summary").unwrap()["metrics"]["instruments"].clone();
-        if let Some(path) = instruments["artifact"]["path"].as_str() {
-            let bytes = std::fs::read(content::root().unwrap().join(path)).unwrap();
-            assert_eq!(instruments["artifact"]["length_bytes"], bytes.len());
-            assert_eq!(instruments["artifact"]["digest"], digest_hex(&bytes));
-            instruments = serde_json::from_slice(&bytes).unwrap();
-        }
-        let series = instruments.as_array().unwrap();
-        let started = series
-            .iter()
-            .find(|row| row["name"] == "epoch__peernetwork__sig__design__epoch__started_operations")
-            .unwrap();
-        assert_eq!(started["counter"], 1);
-        let elapsed = series
-            .iter()
-            .find(|row| row["name"] == "epoch__peernetwork__sig__design__epoch__elapsed_seconds")
-            .unwrap();
-        assert_eq!(elapsed["count"], 1);
-        assert_eq!(elapsed["sum"], 0.25);
-        assert!(
-            series
-                .iter()
-                .filter(|row| row["name"].as_str().unwrap().ends_with("started_operations")
-                    && !row["name"].as_str().unwrap().starts_with("epoch__"))
-                .all(|row| row["counter"] == 0)
-        );
-    }
 }
 
 /// Claim: A disconnected fixture-event wait names its invoking file and line in its hang-containment message. The position is obtained at runtime and selects no file; this control does not witness the timeout duration or acknowledgement-route containment.

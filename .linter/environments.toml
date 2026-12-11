@@ -1,4 +1,4 @@
-namespace = "org.peer-network.pn-common.linter.environments"
+namespace = "pn-common.linter.environments"
 version = [1, 0, 0]
 
 reserved_kinds = ["alert", "api", "bench", "class", "cli", "dataschema", "dataset", "endpoint", "envvar", "errcode", "event", "fixture", "flag", "func", "fuzz", "iface", "job", "lib", "lint", "macro", "metric", "migr", "mod", "ns", "pipeline", "pkg", "query", "role", "runex", "script", "setting", "snapshot", "suite", "svc", "test", "type"]

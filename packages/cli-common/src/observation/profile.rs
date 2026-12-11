@@ -13,6 +13,8 @@ pub struct DefinitionKey(u16);
 
 impl DefinitionKey {
     /// Name a declaration within a static profile.
+    /// Justified: This constant key is constructed before installation and cannot emit a runtime span; `invalid_profile_refusal` exercises its validation.
+    /// Coverage exception for (´rule:cli:span-coverage´); the profile-validation boundary and that refusal control cover its use.
     #[must_use]
     pub const fn new(value: u16) -> Self {
         Self(value)
@@ -80,6 +82,8 @@ pub enum InstrumentUnit {
 
 impl InstrumentUnit {
     /// String recorded for this unit.
+    /// Justified: This constant unit lookup runs inside recorder construction and cannot emit its own runtime span; `profile_recorder_series` exercises its value.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing recorder operation and that series control cover it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -268,6 +272,8 @@ pub struct CheckedProfile {
 
 impl CheckedProfile {
     /// Obtain a key only for a definition in this checked profile.
+    /// Justified: This checked lookup runs inside the caller operation and does not start another one; `separate_checked_profiles` exercises its identity boundary.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that profile control cover it.
     #[must_use]
     pub fn operation_key(self, key: DefinitionKey) -> Option<OperationKey> {
         self.profile
@@ -281,6 +287,8 @@ impl CheckedProfile {
     }
 
     /// Resolve a checked key against the profile that issued it.
+    /// Justified: This checked lookup runs inside the caller operation and does not start another one; `separate_checked_profiles` exercises its identity boundary.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that profile control cover it.
     #[must_use]
     pub fn definition(self, key: OperationKey) -> Option<&'static OperationDefinition> {
         (key.profile == self.identity)
@@ -289,6 +297,8 @@ impl CheckedProfile {
     }
 
     /// Access the immutable validated input.
+    /// Justified: This constant accessor only lends the checked profile to its caller; `profile_support_callsite` exercises it under the installed support span.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that support-site control cover it.
     #[must_use]
     pub const fn source(self) -> &'static ObservationProfile {
         self.profile
@@ -436,6 +446,8 @@ fn check_instruments(profile: &ObservationProfile, keys: &BTreeMap<DefinitionKey
 /// # Errors
 ///
 /// Returns a typed refusal for an empty or duplicate identity, a missing or ambiguous binding, an incompatible instrument, a constructed-name collision, or exhausted profile identities.
+/// Justified: Validation precedes observer installation and cannot publish an operation span; `invalid_profile_refusal` exercises its refusal before command observation begins.
+/// Coverage exception for (´rule:cli:span-coverage´); the caller's installation boundary and that validation control cover it.
 pub fn validate_profile(profile: &'static ObservationProfile) -> Result<CheckedProfile, ProfileError> {
     let keys = operation_keys(profile)?;
     check_sites_and_selectors(profile, &keys)?;
@@ -484,6 +496,13 @@ pub(crate) mod tests {
             metric_stem: "sample_a_child",
             operation_names: &["read", "write"],
         },
+        OperationDefinition {
+            key: DefinitionKey::new(3),
+            output_name: "PublicCli",
+            attribution: ATTR_A,
+            metric_stem: "sample_a_public",
+            operation_names: &[],
+        },
     ];
     const OPERATIONS_B: &[OperationDefinition] = &[
         OperationDefinition {
@@ -510,6 +529,42 @@ pub(crate) mod tests {
     ];
     const INSTRUMENTS_A: &[InstrumentDefinition] = &[
         InstrumentDefinition {
+            stem: "sample_a_command",
+            suffix: "started_operations",
+            kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Operations,
+            operations: OperationDimensions::None,
+            outcomes: false,
+            bounds: None,
+        },
+        InstrumentDefinition {
+            stem: "sample_a_command",
+            suffix: "completed_operations",
+            kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Operations,
+            operations: OperationDimensions::None,
+            outcomes: true,
+            bounds: None,
+        },
+        InstrumentDefinition {
+            stem: "sample_a_command",
+            suffix: "work_bytes",
+            kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Bytes,
+            operations: OperationDimensions::None,
+            outcomes: false,
+            bounds: None,
+        },
+        InstrumentDefinition {
+            stem: "sample_a_command",
+            suffix: "active_operations",
+            kind: InstrumentKind::Gauge,
+            unit: InstrumentUnit::Operations,
+            operations: OperationDimensions::None,
+            outcomes: false,
+            bounds: None,
+        },
+        InstrumentDefinition {
             stem: "sample_a_child",
             suffix: "started_operations",
             kind: InstrumentKind::Counter,
@@ -529,6 +584,33 @@ pub(crate) mod tests {
         },
         InstrumentDefinition {
             stem: "sample_a_child",
+            suffix: "elapsed_seconds",
+            kind: InstrumentKind::Histogram,
+            unit: InstrumentUnit::Seconds,
+            operations: OperationDimensions::None,
+            outcomes: false,
+            bounds: Some([0.001, 0.01, 0.1, 1.0]),
+        },
+        InstrumentDefinition {
+            stem: "sample_a_public",
+            suffix: "started_operations",
+            kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Operations,
+            operations: OperationDimensions::None,
+            outcomes: false,
+            bounds: None,
+        },
+        InstrumentDefinition {
+            stem: "sample_a_public",
+            suffix: "completed_operations",
+            kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Operations,
+            operations: OperationDimensions::None,
+            outcomes: true,
+            bounds: None,
+        },
+        InstrumentDefinition {
+            stem: "sample_a_public",
             suffix: "elapsed_seconds",
             kind: InstrumentKind::Histogram,
             unit: InstrumentUnit::Seconds,
@@ -557,20 +639,46 @@ pub(crate) mod tests {
             bounds: None,
         },
     ];
-    const SELECTORS_A: &[SpanSelection] = &[SpanSelection {
-        operation: DefinitionKey::new(2),
-        predicates: &[
-            FieldPredicate {
+    const SELECTORS_A: &[SpanSelection] = &[
+        SpanSelection {
+            operation: DefinitionKey::new(2),
+            predicates: &[
+                FieldPredicate {
+                    field: "execution_owner",
+                    value: "SAMPLEA",
+                },
+                FieldPredicate {
+                    field: "operation",
+                    value: "read",
+                },
+            ],
+            precedence: 1,
+        },
+        SpanSelection {
+            operation: DefinitionKey::new(0),
+            predicates: &[FieldPredicate {
+                field: "source_item",
+                value: "run_stdout_json_command",
+            }],
+            precedence: 0,
+        },
+        SpanSelection {
+            operation: DefinitionKey::new(3),
+            predicates: &[FieldPredicate {
                 field: "execution_owner",
-                value: "SAMPLEA",
-            },
-            FieldPredicate {
-                field: "operation",
-                value: "read",
-            },
-        ],
-        precedence: 1,
-    }];
+                value: "CLICOMMON",
+            }],
+            precedence: 10,
+        },
+        SpanSelection {
+            operation: DefinitionKey::new(2),
+            predicates: &[FieldPredicate {
+                field: "execution_owner",
+                value: "SAMPLEEXEC",
+            }],
+            precedence: 11,
+        },
+    ];
     const SELECTORS_B: &[SpanSelection] = &[SpanSelection {
         operation: DefinitionKey::new(2),
         predicates: &[FieldPredicate {
@@ -680,13 +788,13 @@ pub(crate) mod tests {
         let second = validate_profile(&PROFILE_B).expect("second synthetic profile");
         let first_rows = crate::observation_metrics::JsonRecorder::with_profile(None, first).snapshot(true);
         let second_rows = crate::observation_metrics::JsonRecorder::with_profile(None, second).snapshot(true);
-        assert_eq!(first_rows["declared_series"], 15);
+        assert_eq!(first_rows["declared_series"], 32);
         assert_eq!(second_rows["declared_series"], 2);
         let first_names = first_rows["instruments"].as_array().expect("first rows");
         assert!(
             first_names
                 .iter()
-                .all(|row| row["name"].as_str().is_some_and(|name| name.starts_with("sample_a_child__")))
+                .all(|row| row["name"].as_str().is_some_and(|name| name.starts_with("sample_a_")))
         );
         assert!(
             second_rows["instruments"]
@@ -710,8 +818,7 @@ pub(crate) mod tests {
             None,
             super::super::QUEUE_RECORDS,
             false,
-            super::super::OperationCatalogue::new(&[]),
-            Some(first),
+            first,
         )
         .expect("synthetic observer");
         let foreign = second.operation_key(DefinitionKey::new(2)).expect("second child");
@@ -738,8 +845,8 @@ pub(crate) mod tests {
     fn profile_origin_refusal() {
         let mut invalid = PROFILE_A;
         invalid.sites = &[];
-        let origin = super::super::ProfileOrigin::capture(Box::leak(Box::new(invalid)));
-        let result = super::super::install_from_profile_origin(origin, false, tracing::Level::INFO, serde_json::Value::Null);
+        let origin = super::super::EntryOrigin::capture(Box::leak(Box::new(invalid)));
+        let result = super::super::install_from_origin(origin, false, tracing::Level::INFO, serde_json::Value::Null);
         assert!(matches!(
             result,
             Err(super::super::BootstrapError::Profile(ProfileError::InconsistentSite))
@@ -763,8 +870,7 @@ pub(crate) mod tests {
             None,
             super::super::QUEUE_RECORDS,
             false,
-            super::super::OperationCatalogue::new(&[]),
-            Some(first),
+            first,
         )
         .expect("first observer");
         assert_eq!(first_observer.site_attribution(SupportSite::Status).claim_owner, "SAMPLEA");
@@ -847,6 +953,7 @@ pub(crate) mod tests {
         );
         let bad_unit = InstrumentDefinition {
             kind: InstrumentKind::Counter,
+            unit: InstrumentUnit::Seconds,
             bounds: None,
             ..INSTRUMENTS_A[2]
         };

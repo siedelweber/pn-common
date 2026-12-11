@@ -49,7 +49,7 @@ impl CommandExit {
     /// Return the numeric process status for this exit class.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn code(self) -> u8 {
         match self {
             Self::Success => 0,
@@ -60,11 +60,11 @@ impl CommandExit {
 
     /// Return this class as a standard library [`ExitCode`].
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "CommandExit::exit_code"
         ),
         ret
@@ -76,7 +76,7 @@ impl CommandExit {
     /// Map a numeric status back to a shared exit class.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn from_code(code: u8) -> Option<Self> {
         match code {
             0 => Some(Self::Success),
@@ -164,11 +164,11 @@ impl ControlPlaneRecord {
     /// Build a generic control-plane record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::new"
         ),
         ret
@@ -187,11 +187,11 @@ impl ControlPlaneRecord {
     /// Build a help record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::help"
         ),
         ret
@@ -208,11 +208,11 @@ impl ControlPlaneRecord {
     /// Build a version record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::version"
         ),
         ret
@@ -234,11 +234,11 @@ impl ControlPlaneRecord {
     /// Parser callers may replace the generic message with the name of a declared option.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::usage_error"
         ),
         ret
@@ -258,11 +258,11 @@ impl ControlPlaneRecord {
     /// Build a stdout TTY-refusal record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::tty_refusal"
         ),
         ret
@@ -282,11 +282,11 @@ impl ControlPlaneRecord {
     /// Build a panic diagnostic record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::panic"
         ),
         ret
@@ -309,11 +309,11 @@ impl ControlPlaneRecord {
     /// Build a non-error status record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::status"
         ),
         ret
@@ -325,11 +325,11 @@ impl ControlPlaneRecord {
     /// Build a runtime diagnostic record.
     #[must_use]
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "ControlPlaneRecord::diagnostic"
         ),
         ret
@@ -352,18 +352,18 @@ impl CliExit {
     /// Build a new parse-control exit value.
     #[must_use]
     /// Justified: Const evaluation cannot emit runtime events; the caller operation accounts its execution without changing this compile-time contract.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     pub const fn new(record: ControlPlaneRecord, exit: CommandExit) -> Self {
         Self { record, exit }
     }
 
     /// Return this exit class as a standard library [`ExitCode`].
     #[tracing::instrument(
-        name = "rule:observe:spans",
+        name = "pncommon.runner",
         fields(
             execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
-            claim_label = "rule:observe:spans",
+            claim_owner = "CLICOMMON",
+            claim_label = "rule:cli:span-coverage",
             source_item = "CliExit::exit_code"
         ),
         ret
@@ -398,9 +398,8 @@ impl TracingFilter {
     /// Build a resolved tracing filter directive.
     #[must_use]
     pub fn new(directive: impl Into<String>, source: TracingFilterSource) -> Self {
-        let scope = crate::observation::scope(
-            "CLICOMMON",
-            "rule:observe:spans",
+        let scope = crate::observation::support_scope(
+            crate::observation::SupportSite::Runner,
             "TracingFilter::new",
             &("Into<String> capability", source),
         );
@@ -415,17 +414,17 @@ impl TracingFilter {
     }
 }
 
-/// Resolve the JSON tracing filter using the precedence in (´[PEERNETWORK-rec:output:decision]´).
+/// Resolve the JSON tracing filter using the precedence in (´rule:cli:output-lifecycle´).
 ///
 /// `RUST_LOG` wins when set and non-empty. Otherwise `--debug` selects `debug`,
 /// and the caller-supplied default level is used last.
 #[must_use]
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "tracing_filter"
     ),
     ret
@@ -465,9 +464,8 @@ where
     I: IntoIterator<Item = A>,
     A: AsRef<OsStr>,
 {
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "version_exit_from",
         &(
             command,
@@ -506,11 +504,11 @@ where
 /// forwarding must classify that mode first and leave forwarded argv alone.
 /// Nonmatching argv returns normally; failure to emit the record exits 1.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "version_or_exit"
     ),
     ret
@@ -527,7 +525,7 @@ pub fn version_or_exit(command: &str, package: &str, version: &str, commit: Opti
 }
 
 /// Parse argv with `clap`, converting help, version, and usage errors into
-/// JSON control-plane records as required by (´[PEERNETWORK-rec:output:decision]´).
+/// JSON control-plane records as required by (´rule:cli:output-lifecycle´).
 ///
 /// # Errors
 ///
@@ -543,9 +541,8 @@ where
     I: IntoIterator<Item = A>,
     A: Into<OsString> + Clone,
 {
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "parse_args_from",
         &("argument iterator", std::any::type_name::<T>()),
     );
@@ -580,9 +577,8 @@ impl EnvironmentParse {
     where
         T: Parser + EnvironmentOption,
     {
-        let scope = crate::observation::scope(
-            "CLICOMMON",
-            "rule:observe:spans",
+        let scope = crate::observation::support_scope(
+            crate::observation::SupportSite::Runner,
             "parse_args_from",
             &("argument iterator", std::any::type_name::<T>()),
         );
@@ -598,15 +594,14 @@ impl EnvironmentParse {
 }
 
 /// Parse process argv with `clap`, emitting JSON control-plane records and
-/// exiting for help, version, or usage errors (´[PEERNETWORK-rec:output:decision]´).
+/// exiting for help, version, or usage errors (´rule:cli:output-lifecycle´).
 #[must_use]
 pub fn parse_args_or_exit<T>() -> T
 where
     T: Parser,
 {
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "parse_args_or_exit",
         &std::any::type_name::<T>(),
     );
@@ -748,7 +743,7 @@ fn write_json_line<W: Write, T: serde::Serialize>(writer: &mut W, value: &T) -> 
 /// The hook emits one best-effort control-plane record on stderr and terminates
 /// the process with exit code 1 without invoking Rust's default text panic hook.
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn install_json_panic_hook(command_name: &str) {
     let command_name = command_name.to_string();
     std::panic::set_hook(Box::new(move |panic_info| {
@@ -804,7 +799,7 @@ fn panic_payload_message_from_payload(payload: &(dyn std::any::Any + Send)) -> O
 // Justified: This single termination boundary implements the command-line contract after controlled JSON emission.
 #[allow(clippy::exit)]
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn exit_with(exit: CommandExit) -> ! {
     std::process::exit(i32::from(exit.code()));
 }
@@ -812,11 +807,11 @@ pub fn exit_with(exit: CommandExit) -> ! {
 /// Return a TTY-refusal record when stdout is attached to a terminal.
 #[must_use]
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "stdout_tty_refusal_record"
     ),
     ret
@@ -826,15 +821,15 @@ pub fn stdout_tty_refusal_record(command_name: &str) -> Option<ControlPlaneRecor
     None
 }
 
-/// Refuse to run if stdout is a terminal (´[PEERNETWORK-rec:output:decision]´).
+/// Refuse to run if stdout is a terminal (´rule:cli:output-lifecycle´).
 ///
 /// Emits a JSON control-plane record on stderr and exits with code 2.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "refuse_if_stdout_is_tty"
     ),
     ret
@@ -984,10 +979,10 @@ pub fn select_version_query_switch_or_exit(command_name: &str) -> Option<Version
 /// # Errors
 /// Returns a typed configuration refusal or nonbinding observer unavailability.
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn init_json_tracing(
     level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
 ) -> Result<observation::BootstrapGuard, observation::BootstrapError> {
     try_init_json_tracing(level, catalogue)
 }
@@ -997,10 +992,10 @@ pub fn init_json_tracing(
 /// # Errors
 /// Returns a typed configuration refusal or nonbinding observer unavailability.
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn try_init_json_tracing(
     level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
 ) -> Result<observation::BootstrapGuard, observation::BootstrapError> {
     observation::bootstrap(true, false, level, catalogue)
 }
@@ -1009,11 +1004,11 @@ pub fn try_init_json_tracing(
 /// # Errors
 /// Returns a typed configuration refusal or nonbinding observer unavailability.
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn init_json_tracing_with_debug(
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
 ) -> Result<observation::BootstrapGuard, observation::BootstrapError> {
     try_init_json_tracing_with_debug(debug, default_level, catalogue)
 }
@@ -1023,11 +1018,11 @@ pub fn init_json_tracing_with_debug(
 /// # Errors
 /// Returns a typed configuration refusal or nonbinding observer unavailability.
 /// Justified: This executable bootstrap or termination adapter surrounds installation and handoff to the labelled command boundary; pre-installation control records remain direct and process termination fabricates no completion.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn try_init_json_tracing_with_debug(
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
 ) -> Result<observation::BootstrapGuard, observation::BootstrapError> {
     observation::bootstrap(true, debug, default_level, catalogue)
 }
@@ -1110,11 +1105,12 @@ fn record_result_io_error(error: &io::Error, route: ResultIoRoute) {
         ResultIoRoute::Tool => tracing::error!(error = %error, "failed to write JSON to stdout"),
         ResultIoRoute::EnvironmentGuarded(selection) => {
             let error = selection.value(IoDisplay(error));
+            let attribution = observation::support_attribution(observation::SupportSite::Publication);
             tracing::error!(
-                name: "dec:output:policy",
-                claim_label = "dec:output:policy",
-                execution_owner = "CLICOMMON",
-                claim_owner = "PEERNETWORK",
+                name: "pncommon.publication",
+                claim_label = attribution.claim_label,
+                execution_owner = attribution.execution_owner,
+                claim_owner = attribution.claim_owner,
                 operation = "result_write",
                 event_kind = "completion",
                 outcome = "error",
@@ -1137,11 +1133,12 @@ fn record_guarded_control_failure(
         && !matches!(record.kind, ControlPlaneRecordKind::Help | ControlPlaneRecordKind::Version)
     {
         let error = selection.value(IoDisplay(error));
+        let attribution = observation::support_attribution(observation::SupportSite::Publication);
         tracing::warn!(
-            name: "dec:output:policy",
-            claim_label = "dec:output:policy",
-            execution_owner = "CLICOMMON",
-            claim_owner = "PEERNETWORK",
+            name: "pncommon.publication",
+            claim_label = attribution.claim_label,
+            execution_owner = attribution.execution_owner,
+            claim_owner = attribution.claim_owner,
             operation = "control_write",
             event_kind = "completion",
             outcome = "refusal",
@@ -1168,12 +1165,12 @@ fn emit_guarded_control_record_with(
 ///
 /// The runner installs the JSON panic hook, initialises JSON stderr tracing,
 /// refuses terminal stdout, writes successful result data to stdout, and maps
-/// failures to the baseline exit classes in (´[PEERNETWORK-rec:output:decision]´).
+/// failures to the baseline exit classes in (´rule:cli:output-lifecycle´).
 pub fn run_stdout_json_command<Output, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     run: Run,
 ) -> ExitCode
 where
@@ -1189,7 +1186,7 @@ pub fn run_guarded_stdout_json_command<Output, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     selection: pn_environment_context::EnvironmentSelection,
     run: Run,
 ) -> ExitCode
@@ -1212,7 +1209,7 @@ fn run_stdout_json_command_inner<Output, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     run: Run,
     route: ResultIoRoute,
 ) -> ExitCode
@@ -1255,7 +1252,7 @@ where
                 }
             },
             Err(error) => {
-                // Public error text is recorded without rewriting (´[PEERNETWORK-rule:observe:privacy]´).
+                // Public error text is recorded without rewriting (´rule:cli:span-coverage´).
                 tracing::error!(error = %error, "command failed");
                 CommandExit::Failure.exit_code()
             }
@@ -1294,7 +1291,7 @@ pub enum OriginCallbackOutcome<Output, Error> {
 
 impl<Output, Error> From<Result<Output, Error>> for OriginCallbackOutcome<Output, Error> {
     /// Justified: This conversion classifies an existing result inside its caller's origin command root without starting a second operation.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the callback mapping control witnesses the enclosing command completion.
+    /// Coverage exception for (´rule:cli:span-coverage´); the callback mapping control witnesses the enclosing command completion.
     fn from(result: Result<Output, Error>) -> Self {
         match result {
             Ok(output) => Self::Success(output),
@@ -1306,7 +1303,7 @@ impl<Output, Error> From<Result<Output, Error>> for OriginCallbackOutcome<Output
 /// Run a stdout-result command whose synchronous preparation is measured from entry.
 /// The caller captures `EntryOrigin` as the first controlled statement of `main`.
 /// Justified: This entry-origin adapter selects a bounded pre-installation path and hands it to the explicit command root without starting a second operation.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the runner-order control witnesses the enclosing command operation.
+/// Coverage exception for (´rule:cli:span-coverage´); the runner-order control witnesses the enclosing command operation.
 pub fn run_stdout_json_command_from_origin<Context, Output, CommandError, Prepare, Run>(
     origin: observation::EntryOrigin,
     command_name: &str,
@@ -1407,7 +1404,7 @@ where
 /// The callback selects a refusal only by returning [`OriginCallbackOutcome::TerminalRefusal`];
 /// existing `Result` callbacks keep their success and runtime-failure mapping.
 /// Justified: This entry-origin adapter hands the accepted load to the existing command root.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the runner-order control witnesses the enclosing command operation.
+/// Coverage exception for (´rule:cli:span-coverage´); the runner-order control witnesses the enclosing command operation.
 pub fn run_stdout_json_command_from_origin_with_load_outcome<Context, Output, CommandError, Prepare, Load, Run>(
     origin: observation::EntryOrigin,
     command_name: &str,
@@ -1439,7 +1436,7 @@ where
 }
 
 /// Justified: This entry-origin adapter selects a bounded pre-installation path and hands it to the explicit command root without starting a second operation.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the runner-order control witnesses the enclosing command operation.
+/// Coverage exception for (´rule:cli:span-coverage´); the runner-order control witnesses the enclosing command operation.
 // Justified: The private test seam injects runner phases separately to verify their order.
 #[expect(clippy::too_many_arguments)]
 fn run_stdout_json_command_from_origin_inner<
@@ -1584,7 +1581,7 @@ where
 }
 
 /// Justified: This callback result is accounted for by the enclosing command root; it starts no second operation.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the callback terminal-refusal control witnesses the completion.
+/// Coverage exception for (´rule:cli:span-coverage´); the callback terminal-refusal control witnesses the completion.
 fn terminal_refusal_result<EmitControl>(
     record: &ControlPlaneRecord,
     emit_control: &mut EmitControl,
@@ -1615,13 +1612,13 @@ where
 /// Run a side-effect command that does not emit stdout result data.
 ///
 /// The runner installs the JSON panic hook, initialises JSON stderr tracing, and
-/// maps failures to the baseline exit classes in (´[PEERNETWORK-rec:output:decision]´). It deliberately does not
+/// maps failures to the baseline exit classes in (´rule:cli:output-lifecycle´). It deliberately does not
 /// perform stdout TTY refusal because the command has no stdout result data.
 pub fn run_no_stdout_command<CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     run: Run,
 ) -> ExitCode
 where
@@ -1647,7 +1644,7 @@ where
     let result = match run() {
         Ok(()) => CommandExit::Success.exit_code(),
         Err(error) => {
-            // Public error text is recorded without rewriting (´[PEERNETWORK-rule:observe:privacy]´).
+            // Public error text is recorded without rewriting (´rule:cli:span-coverage´).
             tracing::error!(error = %error, "command failed");
             CommandExit::Failure.exit_code()
         }
@@ -1668,13 +1665,13 @@ where
 /// Run an async side-effect command that does not emit stdout result data.
 ///
 /// The runner installs the JSON panic hook, initialises JSON stderr tracing, and
-/// maps failures to the baseline exit classes in (´[PEERNETWORK-rec:output:decision]´). It deliberately does not
+/// maps failures to the baseline exit classes in (´rule:cli:output-lifecycle´). It deliberately does not
 /// perform stdout TTY refusal because the command has no stdout result data.
 pub async fn run_no_stdout_command_async<CommandError, Run, RunFuture>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     run: Run,
 ) -> ExitCode
 where
@@ -1694,13 +1691,13 @@ where
         Err(observation::BootstrapError::Unavailable(_)) => None,
     };
     let debug_requested = debug;
-    let span = tracing::info_span!("rule:observe:spans", execution_owner="CLICOMMON", claim_owner="PEERNETWORK", claim_label="rule:observe:spans", source_item="run_no_stdout_command_async", asynchronous=true, command_name, debug_requested, default_level=?default_level, callback=std::any::type_name::<Run>());
+    let span = tracing::info_span!("pncommon.runner", execution_owner="CLICOMMON", claim_owner="CLICOMMON", claim_label="rule:cli:span-coverage", source_item="run_no_stdout_command_async", asynchronous=true, command_name, debug_requested, default_level=?default_level, callback=std::any::type_name::<Run>());
     tracing::Instrument::instrument(
         async {
             let result = match run().await {
                 Ok(()) => CommandExit::Success.exit_code(),
                 Err(error) => {
-                    // Public error text is recorded without rewriting (´[PEERNETWORK-rule:observe:privacy]´).
+                    // Public error text is recorded without rewriting (´rule:cli:span-coverage´).
                     tracing::error!(error = %error, "command failed");
                     CommandExit::Failure.exit_code()
                 }
@@ -1744,7 +1741,7 @@ pub enum ReportRoute {
 pub struct CheckWriteSettings {
     pub mode: CheckWriteMode,
     pub route: ReportRoute,
-    pub catalogue: observation::OperationCatalogue,
+    pub catalogue: &'static observation::ObservationProfile,
 }
 
 /// Run a check or write with one evaluator and a selected result route.
@@ -1873,7 +1870,7 @@ pub fn run_check_command<Report, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    catalogue: observation::OperationCatalogue,
+    catalogue: &'static observation::ObservationProfile,
     output: &CheckOutputArgs,
     run: Run,
 ) -> ExitCode
@@ -1913,7 +1910,7 @@ where
         let outcome = match run() {
             Ok(outcome) => outcome,
             Err(error) => {
-                // Public error text is recorded without rewriting (´[PEERNETWORK-rule:observe:privacy]´).
+                // Public error text is recorded without rewriting (´rule:cli:span-coverage´).
                 tracing::error!(error = %error, "command failed");
                 return CommandExit::Failure.exit_code();
             }
@@ -1990,13 +1987,13 @@ impl LockedStderrWriter {
 
 impl Write for LockedStderrWriter {
     /// Justified: The stderr sink is the observation delivery boundary and must write bytes without recursively observing its own output.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.stderr.write(buf)
     }
 
     /// Justified: The stderr sink is the observation delivery boundary and must write bytes without recursively observing its own output.
-    /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+    /// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
     fn flush(&mut self) -> io::Result<()> {
         self.stderr.flush()
     }
@@ -2027,11 +2024,11 @@ pub struct BaseArgs {
 /// Returns the underlying I/O error, or an `InvalidData` error for an
 /// existing nonempty stamp.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "touch_stamp"
     ),
     ret
@@ -2110,11 +2107,11 @@ pub struct DestinationIdentity(std::path::PathBuf);
 /// unaffected by what the host has mounted beneath it.
 #[must_use]
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "destination_identity"
     ),
     ret
@@ -2163,11 +2160,11 @@ pub struct AliasedOutputs {
 ///
 /// Returns [`AliasedOutputs`] naming the first offending role pair.
 #[tracing::instrument(
-    name = "rule:observe:spans",
+    name = "pncommon.runner",
     fields(
         execution_owner = "CLICOMMON",
-        claim_owner = "PEERNETWORK",
-        claim_label = "rule:observe:spans",
+        claim_owner = "CLICOMMON",
+        claim_label = "rule:cli:span-coverage",
         source_item = "ensure_distinct_outputs"
     ),
     ret
@@ -2228,7 +2225,7 @@ pub enum CheckResultError {
 /// a terminal, [`CheckResultError::InvalidMode`] if only one build-mode
 /// path is set, or [`CheckResultError::Io`] on a write failure.
 /// Justified: This publication adapter inherits the checker command context and delegates all serialized output and file work to their separately observed boundaries without serializing a report twice.
-/// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
+/// Coverage exception for (´rule:cli:span-coverage´); the enclosing caller's declared span and the focused test exercising that operation cover this item.
 pub fn finish_check_command<T: serde::Serialize>(
     command_name: &str,
     output: &CheckOutputArgs,

@@ -104,12 +104,36 @@ fn host_result_io_reaches_one_error_and_root() {
     assert!(!root.to_string().contains("host-io-sentinel"));
     let errors: Vec<_> = rows.iter().filter(|row| row["level"] == "ERROR").collect();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0]["origin_name"], "dec:output:policy");
+    assert_eq!(errors[0]["origin_name"], "pncommon.publication");
+    assert_eq!(errors[0]["claim_owner"], "SAMPLEA");
     assert_eq!(errors[0]["fields"]["failure_form"], "environment");
     assert_eq!(errors[0]["fields"]["failure_kind"], "io_error");
     assert_eq!(errors[0]["fields"]["failure_place"], "result_write");
     assert!(errors[0].to_string().contains(crate::observation::ENVIRONMENT_WITHHELD));
     assert!(!errors[0].to_string().contains("host-io-sentinel"));
+}
+
+/// Claim: Static support callsites keep source coordinates while the installed profile supplies their public attribution.
+/// ´claim:cli:profile-support-callsite´
+/// ´test:crate:profile-static-support-attribution´
+#[test]
+fn profile_static_support_attribution() {
+    use crate::observation::tests::{fixture_installation, records, with_fixture_subscriber};
+    let (_installed, observation, _clock, capture) = fixture_installation(json!({"command":"fixture"}));
+    with_fixture_subscriber(&observation, || {
+        assert_eq!(CommandExit::Success.exit_code(), std::process::ExitCode::SUCCESS);
+    });
+    let rows = records(&observation, &capture);
+    let span = rows
+        .iter()
+        .find(|row| row["kind"] == "span_envelope" && row["origin_name"] == "pncommon.runner")
+        .expect("common support span");
+    assert_eq!(span["fields"]["claim_owner"], "SAMPLEA");
+    assert_eq!(span["fields"]["claim_label"], "claim:sample:work");
+    assert_eq!(span["claim_owner"], "SAMPLEA");
+    assert_eq!(span["claim_label"], "claim:sample:work");
+    assert_eq!(span["execution_owner"], "SAMPLEA");
+    assert_eq!(span["name"], "sample_a_work");
 }
 
 /// A failed host control delivery is observed even when terminal refusal ignores delivery failure.
@@ -153,7 +177,8 @@ fn host_control_io_failure() {
     assert!(!root.to_string().contains("control-io-sentinel"));
     let warnings: Vec<_> = rows.iter().filter(|row| row["level"] == "WARN").collect();
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0]["origin_name"], "dec:output:policy");
+    assert_eq!(warnings[0]["origin_name"], "pncommon.publication");
+    assert_eq!(warnings[0]["claim_owner"], "SAMPLEA");
     assert_eq!(warnings[0]["fields"]["failure_place"], "control_write");
     assert_eq!(warnings[0]["fields"]["outcome"], "refusal");
     assert!(warnings[0].to_string().contains(crate::observation::ENVIRONMENT_WITHHELD));
@@ -198,7 +223,8 @@ fn host_help_io_failure() {
     assert_eq!(root["detail"]["result"]["failure_place"], "result_write");
     let errors: Vec<_> = rows.iter().filter(|row| row["level"] == "ERROR").collect();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0]["origin_name"], "dec:output:policy");
+    assert_eq!(errors[0]["origin_name"], "pncommon.publication");
+    assert_eq!(errors[0]["claim_owner"], "SAMPLEA");
     assert_eq!(errors[0]["fields"]["failure_place"], "result_write");
     assert!(errors[0].to_string().contains(crate::observation::ENVIRONMENT_WITHHELD));
     assert!(!errors[0].to_string().contains("help-io-sentinel"));
@@ -248,7 +274,7 @@ fn entry_origin_runner_order() {
                 events.borrow_mut().push("command");
                 assert_eq!(context, 7);
                 clock.0.store(200, Ordering::Relaxed);
-                let child = crate::observation::scope("CLICOMMON", "rule:observe:spans", "fixture_child", &context);
+                let child = crate::observation::scope("CLICOMMON", "claim:sample:work", "fixture_child", &context);
                 clock.0.store(350, Ordering::Relaxed);
                 child.finish_with(Outcome::Success, &context);
                 clock.0.store(700, Ordering::Relaxed);
@@ -694,12 +720,8 @@ fn entry_origin_existing_paths() {
         })
     };
     let record = |operation: &str, operation_id: u64, parent_id: Option<u64>, event_kind: &str, detail: serde_json::Value| {
-        let name = if operation == "Command" {
-            "rule:observe:metering"
-        } else {
-            "rule:observe:spans"
-        };
-        json!({"kind":"metering","name":name,"claim_owner":"PEERNETWORK","claim_label":name,"execution_owner":"CLICOMMON",
+        let name = "claim:sample:work";
+        json!({"kind":"metering","name":name,"claim_owner":"SAMPLEA","claim_label":name,"execution_owner":"SAMPLEA",
             "operation":operation,"operation_id":operation_id,"parent_id":parent_id,"event_kind":event_kind,"detail":detail,
             "process_id":process_id,"timestamp":timestamp,"timestamp_accuracy":"wall_clock","lost_records":0})
     };
@@ -850,7 +872,7 @@ fn emit_propagates_writer_error() {
 fn partial_stdout_write_during_emit_is_not_reverted() {
     // A pipe that breaks partway through result emission: `emit` surfaces
     // the error, but the prefix it already wrote cannot be un-written.
-    // The command-line output contract (´[PEERNETWORK-rec:output:decision]´) therefore promises empty stdout only *before* result
+    // The command-line output contract (´rule:cli:output-lifecycle´) therefore promises empty stdout only *before* result
     // publication begins, never during it (´guide:clicommon:cli-common´).
     let value = serde_json::json!({
         "key": "a moderately long value that exceeds the prefix limit"
