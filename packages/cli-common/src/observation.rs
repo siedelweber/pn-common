@@ -1223,6 +1223,20 @@ impl Observation {
         self.checked_operation(key, arguments).expect("owned test operation")
     }
 
+    /// Obtain the installed profile's key for a declared operation definition.
+    ///
+    /// # Errors
+    /// Returns `UnknownOperation` for a definition absent from the installed profile.
+    /// Returns `WrongProfile` when this observer has no installed profile.
+    /// Justified: This lookup runs inside the caller operation and does not start another one; `installed_operation_key` exercises its result and refusal.
+    /// Coverage exception for (´rule:cli:span-coverage´); the caller span and that key control cover it.
+    pub fn operation_key(&self, definition: DefinitionKey) -> Result<OperationKey, ProfileError> {
+        self.profile
+            .ok_or(ProfileError::WrongProfile)?
+            .operation_key(definition)
+            .ok_or(ProfileError::UnknownOperation)
+    }
+
     /// Start one operation whose key belongs to this observer's checked profile.
     ///
     /// # Errors

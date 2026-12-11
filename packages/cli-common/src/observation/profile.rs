@@ -838,6 +838,36 @@ pub(crate) mod tests {
         observation.flush();
     }
 
+    /// Claim: An installed observer lends a key for a declared definition and refuses an undeclared definition without starting work.
+    /// ´claim:cli:installed-operation-key´
+    /// ´test:unit:installed-operation-key´
+    #[test]
+    fn installed_operation_key() {
+        let checked = validate_profile(&PROFILE_A).expect("synthetic profile");
+        let observation = super::super::Observation::with_delivery_inner(
+            std::io::sink(),
+            std::sync::Arc::new(super::super::SystemClock(std::time::Instant::now())),
+            None,
+            super::super::QUEUE_RECORDS,
+            false,
+            checked,
+        )
+        .expect("synthetic observer");
+        let before = observation.next_id.load(Ordering::Relaxed);
+        assert!(matches!(
+            observation.operation_key(DefinitionKey::new(9)),
+            Err(ProfileError::UnknownOperation)
+        ));
+        assert_eq!(observation.next_id.load(Ordering::Relaxed), before);
+        let key = observation.operation_key(DefinitionKey::new(2)).expect("declared child");
+        let operation = observation
+            .checked_operation(key, serde_json::Value::Null)
+            .expect("installed child operation");
+        assert_eq!(operation.kind.output_name(), "Child");
+        operation.finish(super::super::Outcome::Success, serde_json::Value::Null);
+        observation.flush();
+    }
+
     /// Claim: A captured invalid profile refuses before observer installation or command-root creation.
     /// ´claim:cli:profile-origin-refusal´
     /// ´test:unit:profile-origin-refusal´

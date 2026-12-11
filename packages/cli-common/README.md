@@ -191,7 +191,7 @@ A caller-selected environment-observation option is off by default, and executab
 
 **Definition (Observation profile)** · `def:cli:observation-profile` A caller supplies immutable operation definitions, instrument definitions, ordered span selectors, support-site bindings, core-role bindings and export identity as one `ObservationProfile`; common reads the checked value without a consumer catalogue or generator (`[PNCOMMON-inv:common:no-consumer-knowledge]`).
 
-**Definition (Operation definition)** · `def:cli:operation-definition` Each checked operation key selects an explicit public name, execution and claim attribution, metric stem and finite operation-name vocabulary. The command, bootstrap and child roles refer to checked keys; output names are not derived from Rust type names (`def:cli:observation-profile`).
+**Definition (Operation definition)** · `def:cli:operation-definition` Each checked operation key selects an explicit public name, execution and claim attribution, metric stem and finite operation-name vocabulary. An installed observer returns a key only for a definition declared in its checked profile and refuses an undeclared definition; the returned key belongs to that installed identity. The command, bootstrap and child roles refer to checked keys; output names are not derived from Rust type names (`def:cli:observation-profile`).
 
 **Definition (Instrument definition)** · `def:cli:instrument-definition` An instrument supplies its stem, suffix, counter, gauge or histogram kind, unit, finite dimensions, outcome expansion and ordered finite bounds where applicable. A declared series need not have an operation selector; undeclared runtime series are refused and accounted as loss (`def:cli:observation-profile`).
 
