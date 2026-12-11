@@ -121,6 +121,7 @@ impl InstalledSites {
                 .source()
                 .sites
                 .iter()
+                .filter(|binding| binding.site.has_span())
                 .map(|binding| (binding.site, SiteCallsite::new(binding.attribution.span_name)))
                 .collect(),
         )

@@ -12,6 +12,62 @@ use std::ffi::OsString;
 const TEST_PROFILE: &ObservationProfile = &profile::tests::PROFILE_A;
 const STEMS: [&str; 1] = ["sample_a_command"];
 
+/// Claim: A declared publication-failure attribution leaves the enclosing publication scope's claim intact, and an older seven-site profile gives the failure its publication attribution.
+/// ´claim:cli:publication-failure-site´
+/// ´test:unit:publication-failure-site-is-separate´
+#[test]
+fn publication_failure_site_is_separate() {
+    if !isolated_span_witness("observation::tests::publication_failure_site_is_separate") {
+        return;
+    }
+    let mut split = profile::tests::PROFILE_A;
+    let mut bindings = split.sites.to_vec();
+    bindings.push(SupportSiteBinding {
+        site: SupportSite::PublicationFailure,
+        attribution: Attribution {
+            execution_owner: "SAMPLEA",
+            claim_owner: "SAMPLEA",
+            claim_label: "claim:sample:publication-failure",
+            span_name: "sample_a_publication_failure",
+        },
+    });
+    split.sites = Box::leak(bindings.into_boxed_slice());
+    let split = Box::leak(Box::new(split));
+    for (profile, expected_error) in [
+        (TEST_PROFILE, "claim:sample:work"),
+        (split as &ObservationProfile, "claim:sample:publication-failure"),
+    ] {
+        let checked = validate_profile(profile).expect("synthetic profile validates");
+        let sites = support_callsite::InstalledSites::new(checked);
+        let (observation, _, capture) = fixture_with_catalogue(profile);
+        with_fixture_subscriber(&observation, || {
+            let span = sites.span(checked, SupportSite::Publication, "emit", None);
+            let _entered = span.enter();
+            let error = observation.site_attribution(SupportSite::PublicationFailure);
+            tracing::error!(
+                name: "pncommon.publication",
+                claim_label = error.claim_label,
+                execution_owner = error.execution_owner,
+                claim_owner = error.claim_owner,
+                failure_place = "result_write",
+                "synthetic publication failure"
+            );
+        });
+        let rows = records(&observation, &capture);
+        let scope = rows
+            .iter()
+            .find(|row| row["kind"] == "span_envelope" && row["fields"]["source_item"] == "emit")
+            .expect("publication scope record");
+        assert_eq!(scope["fields"]["claim_label"], "claim:sample:work");
+        let error = rows
+            .iter()
+            .find(|row| row["kind"] == "trace" && row["origin_name"] == "pncommon.publication")
+            .expect("publication failure record");
+        assert_eq!(error["fields"]["claim_label"], expected_error);
+        assert_eq!(error["fields"]["failure_place"], "result_write");
+    }
+}
+
 fn stored_artifact(root: &std::path::Path, artifact: &Value) -> std::path::PathBuf {
     let relative = std::path::Path::new(artifact["path"].as_str().unwrap());
     assert!(!relative.is_absolute());

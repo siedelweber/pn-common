@@ -327,6 +327,9 @@ pub fn scope(owner: &'static str, label: &'static str, item: &'static str, argum
 /// Direct calls without a checked observer have no observation profile.
 #[must_use]
 pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
+    if !site.has_span() {
+        return Scope(tracing::Span::none().entered());
+    }
     if let Some(observation) = GLOBAL.get()
         && let (Some(profile), Some(sites)) = (observation.profile, observation.sites.as_deref())
     {
@@ -868,13 +871,18 @@ impl Delivery {
 
 impl Observation {
     fn site_attribution(&self, site: SupportSite) -> Attribution {
-        self.profile
-            .expect("checked installation profile")
-            .source()
-            .sites
+        let sites = self.profile.expect("checked installation profile").source().sites;
+        sites
             .iter()
             .find(|binding| binding.site == site)
-            .expect("validated support site")
+            .or_else(|| {
+                if site == SupportSite::PublicationFailure {
+                    sites.iter().find(|binding| binding.site == SupportSite::Publication)
+                } else {
+                    None
+                }
+            })
+            .expect("validated support site or publication fallback")
             .attribution
     }
 

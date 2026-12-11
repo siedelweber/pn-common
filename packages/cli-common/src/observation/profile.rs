@@ -163,6 +163,8 @@ pub enum SupportSite {
     Runner,
     /// Whole-result publication.
     Publication,
+    /// Attribution of a declared result or control publication failure.
+    PublicationFailure,
     /// Final observation status.
     Status,
     /// Trace envelope.
@@ -174,7 +176,7 @@ pub enum SupportSite {
 }
 
 impl SupportSite {
-    /// Every site an installed profile must bind.
+    /// Sites every installed profile must bind. Publication failures may have a separate binding.
     pub const ALL: [Self; 7] = [
         Self::CommandScope,
         Self::Runner,
@@ -184,6 +186,10 @@ impl SupportSite {
         Self::MetricSummary,
         Self::ExportDelivery,
     ];
+
+    pub(crate) const fn has_span(self) -> bool {
+        !matches!(self, Self::PublicationFailure)
+    }
 }
 
 /// Consumer attribution for one common support site.
@@ -364,7 +370,10 @@ fn check_sites_and_selectors(profile: &ObservationProfile, keys: &BTreeMap<Defin
             return Err(ProfileError::InconsistentSite);
         }
     }
-    if sites != SupportSite::ALL.into_iter().collect() {
+    let required: BTreeSet<_> = SupportSite::ALL.into_iter().collect();
+    let mut allowed = required.clone();
+    allowed.insert(SupportSite::PublicationFailure);
+    if !required.is_subset(&sites) || !sites.is_subset(&allowed) {
         return Err(ProfileError::InconsistentSite);
     }
     if profile

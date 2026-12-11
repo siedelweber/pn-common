@@ -1105,7 +1105,7 @@ fn record_result_io_error(error: &io::Error, route: ResultIoRoute) {
         ResultIoRoute::Tool => tracing::error!(error = %error, "failed to write JSON to stdout"),
         ResultIoRoute::EnvironmentGuarded(selection) => {
             let error = selection.value(IoDisplay(error));
-            let attribution = observation::support_attribution(observation::SupportSite::Publication);
+            let attribution = observation::support_attribution(observation::SupportSite::PublicationFailure);
             tracing::error!(
                 name: "pncommon.publication",
                 claim_label = attribution.claim_label,
@@ -1133,7 +1133,7 @@ fn record_guarded_control_failure(
         && !matches!(record.kind, ControlPlaneRecordKind::Help | ControlPlaneRecordKind::Version)
     {
         let error = selection.value(IoDisplay(error));
-        let attribution = observation::support_attribution(observation::SupportSite::Publication);
+        let attribution = observation::support_attribution(observation::SupportSite::PublicationFailure);
         tracing::warn!(
             name: "pncommon.publication",
             claim_label = attribution.claim_label,
