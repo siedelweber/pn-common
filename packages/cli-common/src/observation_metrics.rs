@@ -9,6 +9,7 @@ use metrics::{Counter, CounterFn, Gauge, GaugeFn, Histogram, HistogramFn, Key, K
 use serde_json::{Value, json};
 
 use crate::observation::OperationCatalogue;
+use crate::observation::{CheckedProfile, InstrumentKind, OperationDimensions};
 
 #[cfg(debug_assertions)]
 pub(crate) fn note_constructed_name(names: &mut std::collections::BTreeSet<String>, name: String) {
@@ -209,13 +210,19 @@ pub(super) struct JsonRecorder {
     counter_lost: Arc<AtomicU64>,
 }
 
+struct InstrumentSpec {
+    stem: &'static str,
+    measure: &'static str,
+    kind: &'static str,
+    unit: &'static str,
+    operations: &'static [&'static str],
+    outcomes: bool,
+    bounds: [f64; 4],
+}
+
 impl JsonRecorder {
     pub(super) fn with_meter(meter: Option<&opentelemetry::metrics::Meter>, catalogue: OperationCatalogue) -> Self {
-        let lost = Arc::new(AtomicU64::new(0));
-        let counter_lost = Arc::new(AtomicU64::new(0));
-        let mut instruments = BTreeMap::new();
-        #[cfg(debug_assertions)]
-        let mut constructed_names = std::collections::BTreeSet::new();
+        let mut specs = Vec::new();
         for stem in STEMS {
             let extra: &[(&str, &str, &str)] = if stem == "records__peernetwork__sig__design__records" {
                 &RECORDS_MEASURES
@@ -225,76 +232,139 @@ impl JsonRecorder {
                 &[]
             };
             for (measure, kind, unit) in MEASURES.into_iter().chain(extra.iter().copied()) {
-                let outcomes: &[&str] = if measure == "completed_operations" { &OUTCOMES } else { &[""] };
-                let operations: &[&str] = if stem == "records__peernetwork__sig__design__records"
+                let operations = if stem == "records__peernetwork__sig__design__records"
                     && matches!(measure, "started_operations" | "completed_operations")
                 {
                     catalogue.names()
                 } else {
                     &[""]
                 };
-                for operation in operations {
-                    for outcome in outcomes {
-                        // The finite outcome is part of the SDK instrument name; no
-                        // unbounded label can create a provider series.
-                        let sdk_name = format!(
-                            "{stem}__{measure}{}{}{}{}",
-                            if operation.is_empty() { "" } else { "__" },
-                            operation,
-                            if outcome.is_empty() { "" } else { "__" },
-                            outcome
-                        );
-                        #[cfg(debug_assertions)]
-                        note_constructed_name(&mut constructed_names, sdk_name.clone());
-                        let bounds = if unit == "seconds" {
-                            [0.001, 0.01, 0.1, 1.0]
-                        } else {
-                            [1.0, 1024.0, 65_536.0, 1_048_576.0]
-                        };
-                        let counter = Arc::new(AtomicU64::new(0));
-                        let counter_observed = Arc::new(AtomicBool::new(false));
-                        if kind == "counter"
-                            && let Some(meter) = meter
-                        {
-                            let total = counter.clone();
-                            let observed = counter_observed.clone();
-                            meter
-                                .u64_observable_counter(sdk_name.clone())
-                                .with_unit(unit)
-                                .with_callback(move |observer| {
-                                    if observed.load(Ordering::Acquire) {
-                                        observer.observe(total.load(Ordering::Relaxed), &[]);
-                                    }
-                                })
-                                .build();
-                        }
-                        let sdk = meter.filter(|_| kind != "counter").map(|meter| match kind {
-                            "gauge" => SdkInstrument::Gauge(meter.f64_gauge(sdk_name).with_unit(unit).build()),
-                            _ => SdkInstrument::Histogram(
-                                meter
-                                    .f64_histogram(sdk_name)
-                                    .with_unit(unit)
-                                    .with_boundaries(bounds.to_vec())
-                                    .build(),
-                            ),
-                        });
-                        let replaced = instruments.insert(
-                            (format!("{stem}__{measure}"), (*outcome).into(), (*operation).into()),
-                            Arc::new(Instrument {
-                                kind,
-                                unit,
-                                bounds,
-                                totals: Mutex::new(Totals::default()),
-                                counter,
-                                counter_observed,
-                                counter_lost: counter_lost.clone(),
-                                lost: lost.clone(),
-                                sdk,
-                            }),
-                        );
-                        // (´inv:cli:catalogue-keys´)
-                        debug_assert!(replaced.is_none(), "constructed instrument keys must be distinct");
+                specs.push(InstrumentSpec {
+                    stem,
+                    measure,
+                    kind,
+                    unit,
+                    operations,
+                    outcomes: measure == "completed_operations",
+                    bounds: if unit == "seconds" {
+                        [0.001, 0.01, 0.1, 1.0]
+                    } else {
+                        [1.0, 1024.0, 65_536.0, 1_048_576.0]
+                    },
+                });
+            }
+        }
+        Self::from_specs(meter, specs)
+    }
+
+    pub(super) fn with_profile(meter: Option<&opentelemetry::metrics::Meter>, profile: CheckedProfile) -> Self {
+        let source = profile.source();
+        let specs = source
+            .instruments
+            .iter()
+            .map(|instrument| {
+                let operations = match instrument.operations {
+                    OperationDimensions::None => &[""][..],
+                    OperationDimensions::Names(key) => {
+                        source
+                            .operations
+                            .iter()
+                            .find(|operation| operation.key == key)
+                            .expect("validated operation reference")
+                            .operation_names
                     }
+                };
+                InstrumentSpec {
+                    stem: instrument.stem,
+                    measure: instrument.suffix,
+                    kind: match instrument.kind {
+                        InstrumentKind::Counter => "counter",
+                        InstrumentKind::Gauge => "gauge",
+                        InstrumentKind::Histogram => "histogram",
+                    },
+                    unit: instrument.unit.name(),
+                    operations,
+                    outcomes: instrument.outcomes,
+                    bounds: instrument.bounds.unwrap_or([0.0; 4]),
+                }
+            })
+            .collect();
+        Self::from_specs(meter, specs)
+    }
+
+    fn from_specs(meter: Option<&opentelemetry::metrics::Meter>, specs: Vec<InstrumentSpec>) -> Self {
+        let lost = Arc::new(AtomicU64::new(0));
+        let counter_lost = Arc::new(AtomicU64::new(0));
+        let mut instruments = BTreeMap::new();
+        #[cfg(debug_assertions)]
+        let mut constructed_names = std::collections::BTreeSet::new();
+        for InstrumentSpec {
+            stem,
+            measure,
+            kind,
+            unit,
+            operations,
+            outcomes,
+            bounds,
+        } in specs
+        {
+            let outcomes: &[&str] = if outcomes { &OUTCOMES } else { &[""] };
+            for operation in operations {
+                for outcome in outcomes {
+                    // The finite outcome is part of the SDK instrument name; no
+                    // unbounded label can create a provider series.
+                    let sdk_name = format!(
+                        "{stem}__{measure}{}{}{}{}",
+                        if operation.is_empty() { "" } else { "__" },
+                        operation,
+                        if outcome.is_empty() { "" } else { "__" },
+                        outcome
+                    );
+                    #[cfg(debug_assertions)]
+                    note_constructed_name(&mut constructed_names, sdk_name.clone());
+                    let counter = Arc::new(AtomicU64::new(0));
+                    let counter_observed = Arc::new(AtomicBool::new(false));
+                    if kind == "counter"
+                        && let Some(meter) = meter
+                    {
+                        let total = counter.clone();
+                        let observed = counter_observed.clone();
+                        meter
+                            .u64_observable_counter(sdk_name.clone())
+                            .with_unit(unit)
+                            .with_callback(move |observer| {
+                                if observed.load(Ordering::Acquire) {
+                                    observer.observe(total.load(Ordering::Relaxed), &[]);
+                                }
+                            })
+                            .build();
+                    }
+                    let sdk = meter.filter(|_| kind != "counter").map(|meter| match kind {
+                        "gauge" => SdkInstrument::Gauge(meter.f64_gauge(sdk_name).with_unit(unit).build()),
+                        _ => SdkInstrument::Histogram(
+                            meter
+                                .f64_histogram(sdk_name)
+                                .with_unit(unit)
+                                .with_boundaries(bounds.to_vec())
+                                .build(),
+                        ),
+                    });
+                    let replaced = instruments.insert(
+                        (format!("{stem}__{measure}"), (*outcome).into(), (*operation).into()),
+                        Arc::new(Instrument {
+                            kind,
+                            unit,
+                            bounds,
+                            totals: Mutex::new(Totals::default()),
+                            counter,
+                            counter_observed,
+                            counter_lost: counter_lost.clone(),
+                            lost: lost.clone(),
+                            sdk,
+                        }),
+                    );
+                    // (´inv:cli:catalogue-keys´)
+                    debug_assert!(replaced.is_none(), "constructed instrument keys must be distinct");
                 }
             }
         }

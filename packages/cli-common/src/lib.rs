@@ -1201,7 +1201,7 @@ where
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control_plane_record(&record);
@@ -1463,7 +1463,7 @@ where
     };
     let mut installation = match install(arguments) {
         Ok(installation) => installation,
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control(&record);
@@ -1594,7 +1594,7 @@ where
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control_plane_record(&record);
@@ -1649,7 +1649,7 @@ where
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control_plane_record(&record);
@@ -1715,7 +1715,7 @@ where
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control_plane_record(&record);
@@ -1832,7 +1832,7 @@ where
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
-        Err(error @ observation::BootstrapError::Configuration(_)) => {
+        Err(error @ (observation::BootstrapError::Configuration(_) | observation::BootstrapError::Profile(_))) => {
             let mut record = ControlPlaneRecord::usage_error(command_name, "observation_configuration");
             record.message = error.to_string();
             let _ignored = emit_control_plane_record(&record);

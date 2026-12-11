@@ -2095,6 +2095,67 @@ pub(crate) fn fixture() -> (Observation, Arc<ManualClock>, Capture) {
     fixture_with_catalogue(TEST_CATALOGUE)
 }
 
+/// Claim: Two supplied profiles select their own operations from exact string fields in default and trace accounting.
+/// ´claim:cli:profile-span-selection´
+/// ´test:unit:profile-span-selection´
+#[test]
+fn profile_span_selection() {
+    for (profile, owner, claim) in [
+        (&profile::tests::PROFILE_A, "SAMPLEA", "claim:sample:work"),
+        (&profile::tests::PROFILE_B, "SAMPLEB", "claim:other:work"),
+    ] {
+        for trace in [false, true] {
+            let checked = validate_profile(profile).expect("synthetic profile");
+            let clock = Arc::new(ManualClock(AtomicU64::new(0)));
+            let capture = Capture::default();
+            let mut observation = Observation::with_delivery_inner(
+                capture.clone(),
+                clock,
+                None,
+                QUEUE_RECORDS,
+                false,
+                OperationCatalogue::new(&[]),
+                Some(checked),
+            )
+            .expect("synthetic observer");
+            observation.full_trace = trace;
+            let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
+            tracing::subscriber::with_default(subscriber, || {
+                let span = tracing::info_span!(
+                    "synthetic_work",
+                    execution_owner = owner,
+                    operation = "read",
+                    claim_label = claim,
+                );
+                let _entered = span.enter();
+            });
+            observation.summarize();
+            let rows = records(&observation, &capture);
+            let start = rows.iter().any(|row| {
+                row["kind"] == "metering" && row["event_kind"] == "start" && row["name"] == claim && row["operation"] == "Child"
+            });
+            assert_eq!(start, trace, "owner={owner}, trace={trace}: {rows:?}");
+            let summary = rows
+                .iter()
+                .find(|row| row["kind"] == "metric_summary")
+                .expect("metric summary");
+            assert!(
+                summary["metrics"]["instruments"]
+                    .as_array()
+                    .expect("observed instruments")
+                    .iter()
+                    .any(|row| row["name"]
+                        == format!(
+                            "sample_{}_child__started_operations",
+                            if owner == "SAMPLEA" { "a" } else { "b" }
+                        )
+                        && row["counter"] == 1),
+                "owner={owner}, trace={trace}: {summary:?}"
+            );
+        }
+    }
+}
+
 fn fixture_with_catalogue(catalogue: OperationCatalogue) -> (Observation, Arc<ManualClock>, Capture) {
     let clock = Arc::new(ManualClock(AtomicU64::new(0)));
     let capture = Capture::default();

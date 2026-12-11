@@ -25,6 +25,13 @@ use tracing_subscriber::{Layer, layer::Context, prelude::*, registry::LookupSpan
 
 use crate::observation_metrics::{JsonRecorder, STEMS, estimate};
 
+mod profile;
+pub use profile::{
+    Attribution, CheckedProfile, CoreRoleBindings, DefinitionKey, ExportIdentity, FieldPredicate, InstrumentDefinition,
+    InstrumentKind, InstrumentUnit, ObservationProfile, OperationDefinition, OperationDimensions, OperationKey, ProfileError,
+    SpanSelection, SupportSite, SupportSiteBinding, validate_profile,
+};
+
 mod content;
 
 /// Maximum encoded bytes in one delivered record.
@@ -477,6 +484,53 @@ impl EntryOrigin {
     }
 }
 
+/// Inert first-clock capture for a caller-supplied observation profile.
+pub struct ProfileOrigin {
+    started: Instant,
+    source: &'static ObservationProfile,
+    same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl ProfileOrigin {
+    /// Capture the first monotonic clock reading before validating the profile.
+    #[must_use]
+    pub fn capture(source: &'static ObservationProfile) -> Self {
+        Self {
+            started: Instant::now(),
+            source,
+            same_thread: std::marker::PhantomData,
+        }
+    }
+}
+
+/// Validate the captured profile before installing an observer or creating the command root.
+///
+/// # Errors
+/// Returns a typed profile or emission refusal before recorder or subscriber installation, or a named observer-availability failure.
+// Justified: A captured origin is consumed on the single installation attempt even though its fields are copyable.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the captured one-use origin is consumed on an installation attempt"
+)]
+pub fn install_from_profile_origin(
+    origin: ProfileOrigin,
+    debug: bool,
+    default_level: tracing::Level,
+    arguments: Value,
+) -> Result<OriginInstallation, BootstrapError> {
+    let profile = validate_profile(origin.source)?;
+    let guard = bootstrap_inner(
+        true,
+        debug,
+        default_level,
+        None,
+        origin.started,
+        OperationCatalogue::new(&[]),
+        Some(profile),
+    )?;
+    Ok(OriginInstallation::from_guard(guard, arguments))
+}
+
 /// A second transfer of an installed command root is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("command root already taken")]
@@ -490,11 +544,31 @@ pub struct OriginInstallation {
 }
 
 impl OriginInstallation {
+    /// # Panics
+    /// Panics only if a checked profile lacks its command role, which profile validation cannot admit.
     /// Justified: This entry-origin adapter creates the one explicit command root after installation; a span here would create a second operation.
     /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the prefix and root-once controls witness the enclosing operation.
     pub(crate) fn from_guard(guard: BootstrapGuard, arguments: Value) -> Self {
         let root = guard.0.as_ref().map(|observation| {
-            let mut root = observation.operation(OperationKind::Command, arguments);
+            let mut root = if let Some(profile) = observation.profile {
+                let command = profile
+                    .source()
+                    .operations
+                    .iter()
+                    .find(|definition| definition.key == profile.source().core.command)
+                    .expect("validated command role");
+                observation.operation_with_identity(
+                    OperationIdentity::Checked {
+                        definition: command,
+                        names_dimension: false,
+                        command: true,
+                    },
+                    arguments,
+                    None,
+                )
+            } else {
+                observation.operation(OperationKind::Command, arguments)
+            };
             root.started = Duration::ZERO;
             root
         });
@@ -566,7 +640,7 @@ pub fn install_from_origin(
     default_level: tracing::Level,
     arguments: Value,
 ) -> Result<OriginInstallation, BootstrapError> {
-    install_from_origin_with(origin, debug, default_level, arguments, bootstrap_inner)
+    install_from_origin_with(origin, debug, default_level, arguments, bootstrap_inner_legacy)
 }
 
 /// Justified: This shared entry-origin seam runs before its explicit command root exists and is witnessed by the transfer control.
@@ -673,6 +747,7 @@ pub struct Observation {
     recorder: JsonRecorder,
     next_id: Arc<AtomicU64>,
     bridge: Option<Arc<crate::observation_export::Bridge>>,
+    profile: Option<CheckedProfile>,
 }
 
 #[cfg(test)]
@@ -852,11 +927,25 @@ impl Delivery {
 }
 
 impl Observation {
+    fn recorder_for(
+        bridge: Option<&Arc<crate::observation_export::Bridge>>,
+        catalogue: OperationCatalogue,
+        profile: Option<CheckedProfile>,
+    ) -> JsonRecorder {
+        let meter = bridge.map(|bridge| bridge.meter());
+        if let Some(profile) = profile {
+            JsonRecorder::with_profile(meter.as_ref(), profile)
+        } else {
+            JsonRecorder::with_meter(meter.as_ref(), catalogue)
+        }
+    }
+
     #[cfg(test)]
     fn with_writer(writer: impl Write + Send + 'static, clock: Arc<dyn Clock>) -> io::Result<Self> {
         Self::with_writer_bridge(writer, clock, None, TEST_CATALOGUE)
     }
 
+    #[cfg(test)]
     fn with_writer_bridge(
         writer: impl Write + Send + 'static,
         clock: Arc<dyn Clock>,
@@ -870,6 +959,7 @@ impl Observation {
         mpsc::sync_channel(if evidence { ordinary } else { production })
     }
 
+    #[cfg(test)]
     fn with_delivery(
         writer: impl Write + Send + 'static,
         clock: Arc<dyn Clock>,
@@ -877,6 +967,18 @@ impl Observation {
         queue_records: usize,
         hold_until_flush: bool,
         catalogue: OperationCatalogue,
+    ) -> io::Result<Self> {
+        Self::with_delivery_inner(writer, clock, bridge, queue_records, hold_until_flush, catalogue, None)
+    }
+
+    fn with_delivery_inner(
+        writer: impl Write + Send + 'static,
+        clock: Arc<dyn Clock>,
+        bridge: Option<Arc<crate::observation_export::Bridge>>,
+        queue_records: usize,
+        hold_until_flush: bool,
+        catalogue: OperationCatalogue,
+        profile: Option<CheckedProfile>,
     ) -> io::Result<Self> {
         let (delivery_start, started) = match hold_until_flush.then(|| mpsc::sync_channel(1)) {
             Some((start, started)) => (Some(Arc::new(Mutex::new(Some(start)))), Some(started)),
@@ -910,7 +1012,6 @@ impl Observation {
         let queued_bytes = Arc::new(AtomicU64::new(0));
         let worker_queued = queued_bytes.clone();
         let artifact_root = content::root()?;
-        let meter = bridge.as_ref().map(|bridge| bridge.meter());
         let worker_bridge = bridge.clone();
         std::thread::Builder::new().name("observation-json".into()).spawn(move || {
             if let Some(started) = started
@@ -973,9 +1074,10 @@ impl Observation {
             full_trace: false,
             error_only: false,
             clock,
-            recorder: JsonRecorder::with_meter(meter.as_ref(), catalogue),
+            recorder: Self::recorder_for(bridge.as_ref(), catalogue, profile),
             next_id: Arc::new(AtomicU64::new(1)),
             bridge,
+            profile,
         })
     }
 
@@ -1172,6 +1274,33 @@ impl Observation {
     }
 
     fn operation_with_parent(&self, kind: OperationKind, arguments: Value, parent: Option<u64>) -> Operation {
+        self.operation_with_identity(OperationIdentity::Legacy(kind), arguments, parent)
+    }
+
+    /// Start one operation whose key belongs to this observer's checked profile.
+    ///
+    /// # Errors
+    /// Returns `WrongProfile` before changing the operation counter when the key belongs elsewhere.
+    pub fn checked_operation(&self, key: OperationKey, arguments: Value) -> Result<Operation, ProfileError> {
+        let kind = self.checked_identity(key)?;
+        Ok(self.operation_with_identity(kind, arguments, None))
+    }
+
+    fn checked_identity(&self, key: OperationKey) -> Result<OperationIdentity, ProfileError> {
+        let profile = self.profile.ok_or(ProfileError::WrongProfile)?;
+        let definition = profile.definition(key).ok_or(ProfileError::WrongProfile)?;
+        let names_dimension = profile.source().instruments.iter().any(|instrument| {
+            matches!(instrument.operations, OperationDimensions::Names(operation) if operation == definition.key)
+                && matches!(instrument.suffix, "started_operations" | "completed_operations")
+        });
+        Ok(OperationIdentity::Checked {
+            definition,
+            names_dimension,
+            command: definition.key == profile.source().core.command,
+        })
+    }
+
+    fn operation_with_identity(&self, kind: OperationIdentity, arguments: Value, parent: Option<u64>) -> Operation {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let operation = Operation {
             observation: self.clone(),
@@ -1189,7 +1318,7 @@ impl Observation {
             finished: false,
         };
         metrics::with_local_recorder(&self.recorder, || {
-            if matches!(kind, OperationKind::Records) {
+            if kind.names_dimension() {
                 metrics::counter!(format!("{}__started_operations", kind.stem()), "operation" => operation.metric_label.clone())
                     .increment(1);
             } else {
@@ -1339,6 +1468,69 @@ impl OperationKind {
     }
 }
 
+#[derive(Clone, Copy)]
+enum OperationIdentity {
+    Legacy(OperationKind),
+    Checked {
+        definition: &'static OperationDefinition,
+        names_dimension: bool,
+        command: bool,
+    },
+}
+
+impl OperationIdentity {
+    fn stem(self) -> &'static str {
+        match self {
+            Self::Legacy(kind) => kind.stem(),
+            Self::Checked { definition, .. } => definition.metric_stem,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Legacy(kind) => kind.label(),
+            Self::Checked { definition, .. } => definition.attribution.claim_label,
+        }
+    }
+
+    fn owner(self) -> &'static str {
+        match self {
+            Self::Legacy(kind) => kind.owner(),
+            Self::Checked { definition, .. } => definition.attribution.execution_owner,
+        }
+    }
+
+    fn claim_owner(self) -> &'static str {
+        match self {
+            Self::Legacy(kind) => kind.claim_owner(),
+            Self::Checked { definition, .. } => definition.attribution.claim_owner,
+        }
+    }
+
+    fn output_name(self) -> String {
+        match self {
+            Self::Legacy(kind) => format!("{kind:?}"),
+            Self::Checked { definition, .. } => definition.output_name.to_owned(),
+        }
+    }
+
+    fn names_dimension(self) -> bool {
+        match self {
+            Self::Legacy(OperationKind::Records) => true,
+            Self::Legacy(_) => false,
+            Self::Checked { names_dimension, .. } => names_dimension,
+        }
+    }
+
+    fn command(self) -> bool {
+        match self {
+            Self::Legacy(OperationKind::Command) => true,
+            Self::Legacy(_) => false,
+            Self::Checked { command, .. } => command,
+        }
+    }
+}
+
 /// Completion classes are finite metric attributes, never error text.
 #[derive(Clone, Copy, Debug)]
 pub enum Outcome {
@@ -1393,7 +1585,7 @@ impl Resource {
 /// Inclusive elapsed accounting that never supplies values to binding computation.
 pub struct Operation {
     observation: Observation,
-    kind: OperationKind,
+    kind: OperationIdentity,
     id: u64,
     parent: Option<u64>,
     metric_label: String,
@@ -1412,7 +1604,7 @@ impl Operation {
             return;
         }
         if !self.observation.full_trace {
-            if !matches!(self.kind, OperationKind::Command) || event != "completion" {
+            if !self.kind.command() || event != "completion" {
                 return;
             }
             if let Some(detail) = detail.as_object_mut() {
@@ -1420,7 +1612,7 @@ impl Operation {
             }
         }
         let mut envelope = json!({"kind":"metering","name":self.kind.label(),"claim_owner":self.kind.claim_owner(),"claim_label":self.kind.label(),
-            "execution_owner":self.kind.owner(),"operation":format!("{:?}",self.kind),"operation_id":self.id,"parent_id":self.parent,"event_kind":event});
+            "execution_owner":self.kind.owner(),"operation":self.kind.output_name(),"operation_id":self.id,"parent_id":self.parent,"event_kind":event});
         envelope["detail"] = detail;
         self.observation.emit(envelope);
     }
@@ -1431,6 +1623,15 @@ impl Operation {
     /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
     pub fn child(&self, kind: OperationKind, arguments: Value) -> Self {
         self.observation.operation_with_parent(kind, arguments, Some(self.id))
+    }
+
+    /// Start a child whose checked operation key belongs to this observer's profile.
+    ///
+    /// # Errors
+    /// Returns `WrongProfile` before changing the operation counter for a foreign key.
+    pub fn checked_child(&self, key: OperationKey, arguments: Value) -> Result<Self, ProfileError> {
+        let kind = self.observation.checked_identity(key)?;
+        Ok(self.observation.operation_with_identity(kind, arguments, Some(self.id)))
     }
 
     /// Add performed bytes, including retries and refused attempts, exactly once.
@@ -1521,7 +1722,7 @@ impl Operation {
         detail["result"] = result;
         self.record("completion", detail);
         metrics::with_local_recorder(&self.observation.recorder, || {
-            if matches!(self.kind, OperationKind::Records) {
+            if self.kind.names_dimension() {
                 metrics::counter!(format!("{}__completed_operations",self.kind.stem()),"outcome"=>outcome,"operation"=>self.metric_label.clone()).increment(1);
             } else {
                 metrics::counter!(format!("{}__completed_operations",self.kind.stem()),"outcome"=>outcome).increment(1);
@@ -1675,6 +1876,42 @@ struct WalletSelector {
     owner: bool,
     kind: Option<OperationKind>,
 }
+struct SelectorFields {
+    selectors: &'static [SpanSelection],
+    values: std::collections::BTreeMap<&'static str, &'static str>,
+}
+
+impl Visit for SelectorFields {
+    fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if let Some(predicate) = self
+            .selectors
+            .iter()
+            .flat_map(|selector| selector.predicates)
+            .find(|predicate| predicate.field == field.name() && predicate.value == value)
+        {
+            self.values.insert(predicate.field, predicate.value);
+        }
+    }
+}
+
+fn checked_span_identity(profile: CheckedProfile, fields: &SelectorFields) -> Option<OperationKey> {
+    profile
+        .source()
+        .selectors
+        .iter()
+        .filter(|selector| {
+            selector.predicates.iter().all(|predicate| {
+                fields
+                    .values
+                    .get(predicate.field)
+                    .is_some_and(|value| *value == predicate.value)
+            })
+        })
+        .min_by_key(|selector| selector.precedence)
+        .and_then(|selector| profile.operation_key(selector.operation))
+}
 impl Visit for WalletSelector {
     fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
 
@@ -1684,6 +1921,49 @@ impl Visit for WalletSelector {
             "claim_label" => self.kind = OperationKind::wallet_claim(value),
             _ => {}
         }
+    }
+}
+
+fn legacy_span_identity(
+    fields: &Fields,
+    wallet_selector: &WalletSelector,
+    adopted_root_id: Option<u64>,
+) -> Option<OperationKind> {
+    let command = matches!(
+        fields.0.get("source_item").and_then(Value::as_str),
+        Some(
+            "run_stdout_json_command"
+                | "run_no_stdout_command"
+                | "run_no_stdout_command_async"
+                | "run_check_command"
+                | "run_document_mode"
+                | "execute"
+        )
+    );
+    if command {
+        return Some(OperationKind::Command);
+    }
+    match fields.0.get("execution_owner").and_then(Value::as_str) {
+        Some("DOCUMENTS") => Some(OperationKind::Document),
+        Some("INTERCHANGE") => Some(OperationKind::Interchange),
+        Some("RECORDS") => Some(OperationKind::Records),
+        Some("DOMAIN")
+            if fields.0.get("operation").and_then(Value::as_str) == Some("gross-amount-from-be-bytes")
+                && fields.0.get("source_item").and_then(Value::as_str) == Some("frame::GrossAmount::from_be_bytes") =>
+        {
+            Some(OperationKind::Records)
+        }
+        Some("HOST") => Some(OperationKind::Host),
+        Some("WALLET") => Some(OperationKind::Wallet),
+        Some("GRAPH") => Some(OperationKind::Graph),
+        Some("FIXTURES") => Some(OperationKind::Fixtures),
+        Some("EPOCH") => Some(OperationKind::Epoch),
+        Some("ACTPROFILE") => Some(OperationKind::ActProfile),
+        Some("DESCRIPTORWALLET") if wallet_selector.owner => wallet_selector.kind,
+        Some("GENERATOR") => Some(OperationKind::CredentialGenerator),
+        Some("CLICOMMON") if adopted_root_id.is_none() => Some(OperationKind::PublicCli),
+        Some("EXECWRAP") => Some(OperationKind::PublicExec),
+        _ => None,
     }
 }
 struct SpanAccount {
@@ -1707,6 +1987,13 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
             let mut fields = Fields::default();
             let mut wallet_selector = WalletSelector::default();
             attributes.record(&mut wallet_selector);
+            let mut selector_fields = SelectorFields {
+                selectors: self.0.profile.map_or(&[], |profile| profile.source().selectors),
+                values: std::collections::BTreeMap::new(),
+            };
+            if !selector_fields.selectors.is_empty() {
+                attributes.record(&mut selector_fields);
+            }
             if self.0.full_trace {
                 attributes.record(&mut fields);
             } else {
@@ -1730,43 +2017,14 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                     })
                 })
                 .flatten();
-            let command = matches!(
-                fields.0.get("source_item").and_then(Value::as_str),
-                Some(
-                    "run_stdout_json_command"
-                        | "run_no_stdout_command"
-                        | "run_no_stdout_command_async"
-                        | "run_check_command"
-                        | "run_document_mode"
-                        | "execute"
-                )
-            );
-            let kind = if command {
-                Some(OperationKind::Command)
-            } else {
-                match fields.0.get("execution_owner").and_then(Value::as_str) {
-                    Some("DOCUMENTS") => Some(OperationKind::Document),
-                    Some("INTERCHANGE") => Some(OperationKind::Interchange),
-                    Some("RECORDS") => Some(OperationKind::Records),
-                    Some("DOMAIN")
-                        if fields.0.get("operation").and_then(Value::as_str) == Some("gross-amount-from-be-bytes")
-                            && fields.0.get("source_item").and_then(Value::as_str)
-                                == Some("frame::GrossAmount::from_be_bytes") =>
-                    {
-                        Some(OperationKind::Records)
-                    }
-                    Some("HOST") => Some(OperationKind::Host),
-                    Some("WALLET") => Some(OperationKind::Wallet),
-                    Some("GRAPH") => Some(OperationKind::Graph),
-                    Some("FIXTURES") => Some(OperationKind::Fixtures),
-                    Some("EPOCH") => Some(OperationKind::Epoch),
-                    Some("ACTPROFILE") => Some(OperationKind::ActProfile),
-                    Some("DESCRIPTORWALLET") if wallet_selector.owner => wallet_selector.kind,
-                    Some("GENERATOR") => Some(OperationKind::CredentialGenerator),
-                    Some("CLICOMMON") if adopted_root_id.is_none() => Some(OperationKind::PublicCli),
-                    Some("EXECWRAP") => Some(OperationKind::PublicExec),
-                    _ => None,
+            let kind = if let Some(profile) = self.0.profile {
+                if adopted_root_id.is_some() {
+                    None
+                } else {
+                    checked_span_identity(profile, &selector_fields).and_then(|key| self.0.checked_identity(key).ok())
                 }
+            } else {
+                legacy_span_identity(&fields, &wallet_selector, adopted_root_id).map(OperationIdentity::Legacy)
             };
             let parent = span.parent().and_then(|parent| {
                 parent.extensions().get::<SpanAccount>().and_then(|account| {
@@ -1777,7 +2035,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                         .or(account.adopted_root_id)
                 })
             });
-            let operation = kind.map(|kind| self.0.operation_with_parent(kind, json!(fields.0), parent));
+            let operation = kind.map(|kind| self.0.operation_with_identity(kind, json!(fields.0), parent));
             span.extensions_mut().insert(SpanAccount {
                 fields,
                 started: if adopted_root_id.is_some() {
@@ -1938,6 +2196,9 @@ pub enum BootstrapError {
     /// The command must refuse invalid observation configuration before executing work.
     #[error(transparent)]
     Configuration(#[from] EmissionConfigurationError),
+    /// The caller's immutable observation profile is internally inconsistent.
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
     /// Observation cannot be installed; command computation may continue unchanged.
     #[error(transparent)]
     Unavailable(#[from] ObserverUnavailable),
@@ -2005,7 +2266,7 @@ pub fn bootstrap(
     default_level: tracing::Level,
     catalogue: OperationCatalogue,
 ) -> Result<BootstrapGuard, BootstrapError> {
-    bootstrap_inner(enabled, debug, default_level, None, Instant::now(), catalogue)
+    bootstrap_inner_legacy(enabled, debug, default_level, None, Instant::now(), catalogue)
 }
 
 /// Compose the same subscriber and recorder with the bounded SDK export bridge.
@@ -2031,7 +2292,60 @@ pub fn bootstrap_with_export(
     } else {
         None
     };
-    bootstrap_inner(enabled, debug, default_level, bridge, started, catalogue)
+    bootstrap_inner_legacy(enabled, debug, default_level, bridge, started, catalogue)
+}
+
+/// Install an observer only after checking the caller's complete immutable profile.
+///
+/// # Errors
+/// Returns a typed profile or emission refusal before recorder or subscriber installation, or a named observer-availability failure.
+pub fn bootstrap_profile(
+    enabled: bool,
+    debug: bool,
+    default_level: tracing::Level,
+    source: &'static ObservationProfile,
+) -> Result<BootstrapGuard, BootstrapError> {
+    let started = Instant::now();
+    let profile = validate_profile(source)?;
+    bootstrap_inner(
+        enabled,
+        debug,
+        default_level,
+        None,
+        started,
+        OperationCatalogue::new(&[]),
+        Some(profile),
+    )
+}
+
+/// Install the same checked observer with an exporter only after validating the profile.
+///
+/// # Errors
+/// Returns a typed profile or emission refusal before exporter creation, or a named observer-availability failure.
+pub fn bootstrap_profile_with_export(
+    enabled: bool,
+    debug: bool,
+    default_level: tracing::Level,
+    config: crate::observation_export::ExportConfig,
+    source: &'static ObservationProfile,
+) -> Result<BootstrapGuard, BootstrapError> {
+    let started = Instant::now();
+    let profile = validate_profile(source)?;
+    let policy = configured_policy()?;
+    let bridge = if enabled && policy != EmissionPolicy::Off {
+        Some(Arc::new(crate::observation_export::Bridge::new(config)?))
+    } else {
+        None
+    };
+    bootstrap_inner(
+        enabled,
+        debug,
+        default_level,
+        bridge,
+        started,
+        OperationCatalogue::new(&[]),
+        Some(profile),
+    )
 }
 
 fn configured_policy() -> Result<EmissionPolicy, BootstrapError> {
@@ -2054,7 +2368,20 @@ fn install_selected(
     }
 }
 
+/// # Panics
+/// Panics only if a checked profile lacks its bootstrap role, which profile validation cannot admit.
 /// Justified: Bootstrap installs the observer before any instrumented command span can exist; its unchanged body is reviewed and pinned.
+fn bootstrap_inner_legacy(
+    enabled: bool,
+    debug: bool,
+    default_level: tracing::Level,
+    bridge: Option<Arc<crate::observation_export::Bridge>>,
+    started: Instant,
+    catalogue: OperationCatalogue,
+) -> Result<BootstrapGuard, BootstrapError> {
+    bootstrap_inner(enabled, debug, default_level, bridge, started, catalogue, None)
+}
+
 fn bootstrap_inner(
     enabled: bool,
     _debug: bool,
@@ -2062,6 +2389,7 @@ fn bootstrap_inner(
     bridge: Option<Arc<crate::observation_export::Bridge>>,
     started: Instant,
     catalogue: OperationCatalogue,
+    profile: Option<CheckedProfile>,
 ) -> Result<BootstrapGuard, BootstrapError> {
     let policy = configured_policy()?;
     let selected = if enabled { policy } else { EmissionPolicy::Off };
@@ -2075,16 +2403,25 @@ fn bootstrap_inner(
         let mut observation = if evidence_capture {
             // The finite evidence roster fits these slots and the unchanged byte bound.
             // Holding the worker until flush makes completeness independent of scheduling.
-            Observation::with_delivery(
+            Observation::with_delivery_inner(
                 StderrSink,
                 Arc::new(SystemClock(started)),
                 bridge,
                 EVIDENCE_QUEUE_RECORDS,
                 true,
                 catalogue,
+                profile,
             )
         } else {
-            Observation::with_writer_bridge(StderrSink, Arc::new(SystemClock(started)), bridge, catalogue)
+            Observation::with_delivery_inner(
+                StderrSink,
+                Arc::new(SystemClock(started)),
+                bridge,
+                QUEUE_RECORDS,
+                false,
+                catalogue,
+                profile,
+            )
         }
         .map_err(|_| ObserverUnavailable::Writer)?;
         observation.full_trace = policy == EmissionPolicy::Trace;
@@ -2098,7 +2435,26 @@ fn bootstrap_inner(
         GLOBAL
             .set(observation.clone())
             .map_err(|_| ObserverUnavailable::ObservationAlreadyInitialized)?;
-        let mut operation=observation.operation(OperationKind::Bootstrap,json!({"level":match policy {EmissionPolicy::Error=>"error",EmissionPolicy::Trace=>"trace",_=>"default"},"queue_records":observation.queue_records,"record_capacity_bytes":RECORD_LIMIT}));
+        let arguments = json!({"level":match policy {EmissionPolicy::Error=>"error",EmissionPolicy::Trace=>"trace",_=>"default"},"queue_records":observation.queue_records,"record_capacity_bytes":RECORD_LIMIT});
+        let mut operation = if let Some(profile) = profile {
+            let bootstrap = profile
+                .source()
+                .operations
+                .iter()
+                .find(|definition| definition.key == profile.source().core.bootstrap)
+                .expect("validated bootstrap role");
+            observation.operation_with_identity(
+                OperationIdentity::Checked {
+                    definition: bootstrap,
+                    names_dimension: false,
+                    command: false,
+                },
+                arguments,
+                None,
+            )
+        } else {
+            observation.operation(OperationKind::Bootstrap, arguments)
+        };
         operation.started = Duration::ZERO;
         operation.finish(
             Outcome::Success,
