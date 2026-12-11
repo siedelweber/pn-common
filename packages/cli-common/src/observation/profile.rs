@@ -154,8 +154,10 @@ pub struct CoreRoleBindings {
     pub child: DefinitionKey,
 }
 
-/// Finite common support sites that require installed attribution.
+/// Finite common support sites. Every site except `PublicationFailure` requires
+/// an installed binding; that event-only site may use the `Publication` binding.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[non_exhaustive]
 pub enum SupportSite {
     /// Privately adopted command scope.
     CommandScope,
@@ -176,7 +178,7 @@ pub enum SupportSite {
 }
 
 impl SupportSite {
-    /// Sites every installed profile must bind. Publication failures may have a separate binding.
+    /// All seven required sites; the optional publication-failure site is excluded.
     pub const ALL: [Self; 7] = [
         Self::CommandScope,
         Self::Runner,

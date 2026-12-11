@@ -324,7 +324,9 @@ pub fn scope(owner: &'static str, label: &'static str, item: &'static str, argum
 }
 
 /// Observe a common-owned boundary through the installed support-site binding.
-/// Direct calls without a checked observer have no observation profile.
+/// The event-only publication-failure site yields a disabled scope; its binding
+/// supplies event attribution instead. Direct calls without a checked observer
+/// have no observation profile.
 #[must_use]
 pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
     if !site.has_span() {
@@ -340,6 +342,10 @@ pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt:
 
 /// Attribution selected for a common-owned event at an installed site.
 pub(crate) fn support_attribution(site: SupportSite) -> Attribution {
+    #[cfg(test)]
+    if let Some(attribution) = tests::fixture_site_attribution(site) {
+        return attribution;
+    }
     GLOBAL
         .get()
         .and_then(|observation| observation.profile.map(|_| observation.site_attribution(site)))

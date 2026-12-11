@@ -7,12 +7,54 @@ fn receive<T>(receiver: &mpsc::Receiver<T>, event: &str) -> T {
 }
 
 use super::*;
+use std::cell::RefCell;
 use std::ffi::OsString;
 
 const TEST_PROFILE: &ObservationProfile = &profile::tests::PROFILE_A;
 const STEMS: [&str; 1] = ["sample_a_command"];
 
-/// Claim: A declared publication-failure attribution leaves the enclosing publication scope's claim intact, and an older seven-site profile gives the failure its publication attribution.
+thread_local! {
+    static FIXTURE_SUPPORT_OBSERVATION: RefCell<Option<Observation>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn fixture_site_attribution(site: SupportSite) -> Option<Attribution> {
+    FIXTURE_SUPPORT_OBSERVATION.with(|slot| slot.borrow().as_ref().map(|observation| observation.site_attribution(site)))
+}
+
+fn split_publication_profile() -> &'static ObservationProfile {
+    let mut split = profile::tests::PROFILE_A;
+    let mut bindings = split.sites.to_vec();
+    bindings.push(SupportSiteBinding {
+        site: SupportSite::PublicationFailure,
+        attribution: Attribution {
+            execution_owner: "SAMPLEFAIL",
+            claim_owner: "SAMPLEFAIL",
+            claim_label: "claim:sample:publication-failure",
+            span_name: "sample_publication_failure",
+        },
+    });
+    split.sites = Box::leak(bindings.into_boxed_slice());
+    Box::leak(Box::new(split))
+}
+
+fn publication_distinct_profile() -> &'static ObservationProfile {
+    let mut profile = profile::tests::PROFILE_A;
+    let mut bindings = profile.sites.to_vec();
+    let publication = bindings
+        .iter_mut()
+        .find(|binding| binding.site == SupportSite::Publication)
+        .expect("synthetic profile declares Publication");
+    publication.attribution = Attribution {
+        execution_owner: "SAMPLEPUB",
+        claim_owner: "SAMPLEPUB",
+        claim_label: "claim:sample:publication",
+        span_name: "sample_publication_only",
+    };
+    profile.sites = Box::leak(bindings.into_boxed_slice());
+    Box::leak(Box::new(profile))
+}
+
+/// Claim: A declared publication-failure attribution leaves the publication scope's claim intact, and a seven-site profile gives the failure its publication attribution.
 /// ´claim:cli:publication-failure-site´
 /// ´test:unit:publication-failure-site-is-separate´
 #[test]
@@ -20,19 +62,7 @@ fn publication_failure_site_is_separate() {
     if !isolated_span_witness("observation::tests::publication_failure_site_is_separate") {
         return;
     }
-    let mut split = profile::tests::PROFILE_A;
-    let mut bindings = split.sites.to_vec();
-    bindings.push(SupportSiteBinding {
-        site: SupportSite::PublicationFailure,
-        attribution: Attribution {
-            execution_owner: "SAMPLEA",
-            claim_owner: "SAMPLEA",
-            claim_label: "claim:sample:publication-failure",
-            span_name: "sample_a_publication_failure",
-        },
-    });
-    split.sites = Box::leak(bindings.into_boxed_slice());
-    let split = Box::leak(Box::new(split));
+    let split = split_publication_profile();
     for (profile, expected_error) in [
         (TEST_PROFILE, "claim:sample:work"),
         (split as &ObservationProfile, "claim:sample:publication-failure"),
@@ -66,6 +96,55 @@ fn publication_failure_site_is_separate() {
         assert_eq!(error["fields"]["claim_label"], expected_error);
         assert_eq!(error["fields"]["failure_place"], "result_write");
     }
+}
+
+fn assert_publication_failure_call_sites(profile: &'static ObservationProfile, owner: &str, label: &str) {
+    let (observation, _, capture) = fixture_with_catalogue(profile);
+    with_fixture_subscriber(&observation, || {
+        crate::record_result_io_error(
+            &std::io::Error::other("result-io-sentinel"),
+            crate::ResultIoRoute::EnvironmentGuarded(EnvironmentSelection::denied()),
+        );
+        crate::record_guarded_control_failure(
+            &crate::ControlPlaneRecord::usage_error("fixture", "refused"),
+            &Err(std::io::Error::other("control-io-sentinel")),
+            EnvironmentSelection::denied(),
+        );
+    });
+    let rows = records(&observation, &capture);
+    for (level, place) in [("ERROR", "result_write"), ("WARN", "control_write")] {
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| row["level"] == level && row["fields"]["failure_place"] == place)
+            .collect();
+        assert_eq!(matches.len(), 1, "one real {place} event");
+        let event = matches[0];
+        assert_eq!(event["fields"]["execution_owner"], owner);
+        assert_eq!(event["fields"]["claim_owner"], owner);
+        assert_eq!(event["fields"]["claim_label"], label);
+        assert_eq!(event["fields"]["operation"], place);
+        assert!(!event.to_string().contains("-io-sentinel"));
+    }
+}
+
+/// Claim: Both guarded publication-failure call sites use the installed event binding rather than the publication scope binding.
+/// ´test:unit:publication-failure-call-sites-split´
+#[test]
+fn publication_failure_call_sites_split() {
+    if !isolated_span_witness("observation::tests::publication_failure_call_sites_split") {
+        return;
+    }
+    assert_publication_failure_call_sites(split_publication_profile(), "SAMPLEFAIL", "claim:sample:publication-failure");
+}
+
+/// Claim: A seven-site profile gives both guarded publication-failure call sites the publication binding.
+/// ´test:unit:publication-failure-call-sites-fallback´
+#[test]
+fn publication_failure_call_sites_fallback() {
+    if !isolated_span_witness("observation::tests::publication_failure_call_sites_fallback") {
+        return;
+    }
+    assert_publication_failure_call_sites(publication_distinct_profile(), "SAMPLEPUB", "claim:sample:publication");
 }
 
 fn stored_artifact(root: &std::path::Path, artifact: &Value) -> std::path::PathBuf {
@@ -2257,7 +2336,17 @@ pub(crate) fn fixture_installation(arguments: Value) -> (OriginInstallation, Obs
     let installation = OriginInstallation::from_guard(BootstrapGuard(Some(observation.clone())), arguments);
     (installation, observation, clock, capture)
 }
+struct FixtureSupportScope(Option<Observation>);
+impl Drop for FixtureSupportScope {
+    fn drop(&mut self) {
+        FIXTURE_SUPPORT_OBSERVATION.with(|slot| {
+            slot.replace(self.0.take());
+        });
+    }
+}
 pub(crate) fn with_fixture_subscriber<T>(observation: &Observation, run: impl FnOnce() -> T) -> T {
+    let previous = FIXTURE_SUPPORT_OBSERVATION.with(|slot| slot.replace(Some(observation.clone())));
+    let _scope = FixtureSupportScope(previous);
     let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
     tracing::subscriber::with_default(subscriber, run)
 }
