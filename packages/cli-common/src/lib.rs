@@ -707,7 +707,11 @@ fn debug_name_to_snake_case(name: &str) -> String {
 ///
 /// Returns an error if serialisation or writing to stderr fails.
 pub fn emit_control_plane_record(record: &ControlPlaneRecord) -> io::Result<()> {
-    let scope = crate::observation::scope("CLICOMMON", "rule:observe:spans", "emit_control_plane_record", &record.kind);
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Publication,
+        "emit_control_plane_record",
+        &record.kind,
+    );
     if matches!(record.kind, ControlPlaneRecordKind::Help | ControlPlaneRecordKind::Version) {
         let result = emit(record);
         scope.finish_with(io_outcome(&result), &());
@@ -1034,7 +1038,11 @@ pub fn try_init_json_tracing_with_debug(
 ///
 /// Returns an error if serialisation or writing to stdout fails.
 pub fn emit<T: serde::Serialize>(value: &T) -> io::Result<()> {
-    let scope = crate::observation::scope("CLICOMMON", "rule:observe:spans", "emit", &std::any::type_name::<T>());
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Publication,
+        "emit",
+        &std::any::type_name::<T>(),
+    );
     let result = {
         let mut bytes = serde_json::to_vec(value)?;
         bytes.push(b'\n');
@@ -1048,9 +1056,11 @@ pub fn emit<T: serde::Serialize>(value: &T) -> io::Result<()> {
 }
 
 #[derive(Clone, Copy)]
-enum ResultIoRoute {
+pub enum ResultIoRoute {
+    /// An ordinary tool failure exposes the complete I/O error.
     Tool,
-    Host,
+    /// A selected environment capability guards result-publication failures.
+    EnvironmentGuarded(pn_environment_context::EnvironmentSelection),
 }
 
 struct IoDisplay<'a>(&'a io::Error);
@@ -1098,8 +1108,8 @@ fn io_completion(result: &io::Result<()>, place: &'static str) -> Option<IoFailu
 fn record_result_io_error(error: &io::Error, route: ResultIoRoute) {
     match route {
         ResultIoRoute::Tool => tracing::error!(error = %error, "failed to write JSON to stdout"),
-        ResultIoRoute::Host => {
-            let error = pn_environment_context::process_environment_selection().value(IoDisplay(error));
+        ResultIoRoute::EnvironmentGuarded(selection) => {
+            let error = selection.value(IoDisplay(error));
             tracing::error!(
                 name: "dec:output:policy",
                 claim_label = "dec:output:policy",
@@ -1118,11 +1128,15 @@ fn record_result_io_error(error: &io::Error, route: ResultIoRoute) {
     }
 }
 
-fn record_host_control_failure(record: &ControlPlaneRecord, result: &io::Result<()>) {
+fn record_guarded_control_failure(
+    record: &ControlPlaneRecord,
+    result: &io::Result<()>,
+    selection: pn_environment_context::EnvironmentSelection,
+) {
     if let Err(error) = result
         && !matches!(record.kind, ControlPlaneRecordKind::Help | ControlPlaneRecordKind::Version)
     {
-        let error = pn_environment_context::process_environment_selection().value(IoDisplay(error));
+        let error = selection.value(IoDisplay(error));
         tracing::warn!(
             name: "dec:output:policy",
             claim_label = "dec:output:policy",
@@ -1140,12 +1154,13 @@ fn record_host_control_failure(record: &ControlPlaneRecord, result: &io::Result<
     }
 }
 
-fn emit_host_control_record_with(
+fn emit_guarded_control_record_with(
     record: &ControlPlaneRecord,
     emit_control: impl FnOnce(&ControlPlaneRecord) -> io::Result<()>,
+    selection: pn_environment_context::EnvironmentSelection,
 ) -> io::Result<()> {
     let delivered = emit_control(record);
-    record_host_control_failure(record, &delivered);
+    record_guarded_control_failure(record, &delivered, selection);
     delivered
 }
 
@@ -1169,12 +1184,13 @@ where
     run_stdout_json_command_inner(command_name, debug, default_level, catalogue, run, ResultIoRoute::Tool)
 }
 
-/// Run a host stdout command with result-publication failures bound to its environment selection.
-pub fn run_host_stdout_json_command<Output, CommandError, Run>(
+/// Run a stdout command whose result-publication failures use the selected environment capability.
+pub fn run_guarded_stdout_json_command<Output, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
     catalogue: observation::OperationCatalogue,
+    selection: pn_environment_context::EnvironmentSelection,
     run: Run,
 ) -> ExitCode
 where
@@ -1182,7 +1198,14 @@ where
     CommandError: std::fmt::Display,
     Run: FnOnce() -> Result<Output, CommandError>,
 {
-    run_stdout_json_command_inner(command_name, debug, default_level, catalogue, run, ResultIoRoute::Host)
+    run_stdout_json_command_inner(
+        command_name,
+        debug,
+        default_level,
+        catalogue,
+        run,
+        ResultIoRoute::EnvironmentGuarded(selection),
+    )
 }
 
 fn run_stdout_json_command_inner<Output, CommandError, Run>(
@@ -1209,17 +1232,16 @@ where
         }
         Err(observation::BootstrapError::Unavailable(_)) => None,
     };
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "run_stdout_json_command",
         &(command_name, debug, default_level, std::any::type_name::<Run>()),
     );
     let result = (|| {
         if let Some(record) = stdout_tty_refusal_record(command_name) {
             let delivered = emit_control_plane_record(&record);
-            if matches!(route, ResultIoRoute::Host) {
-                record_host_control_failure(&record, &delivered);
+            if let ResultIoRoute::EnvironmentGuarded(selection) = route {
+                record_guarded_control_failure(&record, &delivered, selection);
             }
             return CommandExit::Usage.exit_code();
         }
@@ -1335,12 +1357,22 @@ where
     )
 }
 
-/// Run a host origin command while guarding its result-publication I/O failure.
-pub fn run_host_stdout_json_command_from_origin_with_load<Context, Output, CommandError, Prepare, Load, Run>(
+/// Run an origin command while guarding result-publication I/O with the selected environment capability.
+#[derive(Clone, Copy)]
+pub struct GuardedRunnerSettings {
+    /// Whether debug observation is selected.
+    pub debug: bool,
+    /// Baseline tracing level.
+    pub default_level: tracing::Level,
+    /// Environment capability selected by the caller's command parser.
+    pub selection: pn_environment_context::EnvironmentSelection,
+}
+
+/// Execute a guarded origin command with an explicit caller selection.
+pub fn run_guarded_stdout_json_command_from_origin_with_load<Context, Output, CommandError, Prepare, Load, Run>(
     origin: observation::EntryOrigin,
     command_name: &str,
-    debug: bool,
-    default_level: tracing::Level,
+    settings: GuardedRunnerSettings,
     prepare: Prepare,
     load: Load,
     run: Run,
@@ -1352,6 +1384,11 @@ where
     Load: FnOnce(),
     Run: FnOnce(Context) -> Result<Output, CommandError>,
 {
+    let GuardedRunnerSettings {
+        debug,
+        default_level,
+        selection,
+    } = settings;
     run_stdout_json_command_from_origin_inner(
         command_name,
         || install_json_panic_hook(command_name),
@@ -1359,10 +1396,10 @@ where
         || stdout_tty_refusal_record(command_name),
         |arguments| observation::install_from_origin(origin, debug, default_level, arguments).map(Some),
         load,
-        |record| emit_host_control_record_with(record, emit_control_plane_record),
+        |record| emit_guarded_control_record_with(record, emit_control_plane_record, selection),
         emit,
         run,
-        ResultIoRoute::Host,
+        ResultIoRoute::EnvironmentGuarded(selection),
     )
 }
 
@@ -1488,12 +1525,12 @@ where
             {
                 match route {
                     ResultIoRoute::Tool => tracing::error!("failed to write JSON result to stdout"),
-                    ResultIoRoute::Host => record_result_io_error(&error, route),
+                    ResultIoRoute::EnvironmentGuarded(_) => record_result_io_error(&error, route),
                 }
                 (
                     CommandExit::Failure.exit_code(),
                     observation::Outcome::Error,
-                    if matches!(route, ResultIoRoute::Host) {
+                    if matches!(route, ResultIoRoute::EnvironmentGuarded(_)) {
                         serde_json::json!({"failure_form":"environment","failure_kind":"io_error","failure_place":"result_write"})
                     } else {
                         serde_json::json!({"error":"failed to write JSON result to stdout"})
@@ -1602,9 +1639,8 @@ where
         }
         Err(observation::BootstrapError::Unavailable(_)) => None,
     };
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "run_no_stdout_command",
         &(command_name, debug, default_level, std::any::type_name::<Run>()),
     );
@@ -1683,22 +1719,42 @@ pub struct CheckOutcome<Report> {
     pub clean: bool,
 }
 
-/// Selected document result route and compiled observation vocabulary.
+/// Whether a completed report checks input or writes an output.
 #[derive(Clone, Copy)]
-pub struct DocumentModeSettings {
-    pub check: bool,
-    pub stdout_report: bool,
+pub enum CheckWriteMode {
+    /// Findings give a non-success status when no stdout report is selected.
+    Check,
+    /// A successfully published report completes the write.
+    Write,
+}
+
+/// Selected route for a completed report.
+#[derive(Clone, Copy)]
+pub enum ReportRoute {
+    /// Do not publish a report.
+    None,
+    /// Publish the complete report on stdout.
+    Stdout,
+    /// Publish to the selected report path, then stamp successful completion.
+    Files,
+}
+
+/// Selected check or write route and compiled observation vocabulary.
+#[derive(Clone, Copy)]
+pub struct CheckWriteSettings {
+    pub mode: CheckWriteMode,
+    pub route: ReportRoute,
     pub catalogue: observation::OperationCatalogue,
 }
 
-/// Run a document mode with one evaluator and a selected result route.
+/// Run a check or write with one evaluator and a selected result route.
 /// A completed check with findings has status three only when no stdout
 /// report was requested. A completed write always has status zero.
-pub fn run_document_mode<Report, CommandError, Run>(
+pub fn run_check_write_command<Report, CommandError, Run>(
     command_name: &str,
     debug: bool,
     default_level: tracing::Level,
-    settings: DocumentModeSettings,
+    settings: CheckWriteSettings,
     output: &CheckOutputArgs,
     run: Run,
 ) -> ExitCode
@@ -1707,11 +1763,9 @@ where
     CommandError: std::fmt::Display,
     Run: FnOnce() -> Result<(Report, usize), CommandError>,
 {
-    let DocumentModeSettings {
-        check,
-        stdout_report,
-        catalogue,
-    } = settings;
+    let CheckWriteSettings { mode, route, catalogue } = settings;
+    let check = matches!(mode, CheckWriteMode::Check);
+    let stdout_report = matches!(route, ReportRoute::Stdout);
     install_json_panic_hook(command_name);
     let _observation_guard = match observation::bootstrap(true, debug, default_level, catalogue) {
         Ok(guard) => Some(guard),
@@ -1723,10 +1777,9 @@ where
         }
         Err(observation::BootstrapError::Unavailable(_)) => None,
     };
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
-        "run_document_mode",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
+        "run_check_write_command",
         &(
             command_name,
             debug,
@@ -1744,7 +1797,7 @@ where
             let _ignored = emit_control_plane_record(&record);
             return CommandExit::Usage.exit_code();
         }
-        if output.report.is_some() != output.stamp.is_some() {
+        if output.report.is_some() != output.stamp.is_some() || (matches!(route, ReportRoute::Files) != output.report.is_some()) {
             let mut record = ControlPlaneRecord::usage_error(command_name, "incomplete_output_roles");
             "--report-file and --stamp-file are reciprocal".clone_into(&mut record.message);
             let _ignored = emit_control_plane_record(&record);
@@ -1768,7 +1821,7 @@ where
         let dirty_check = check && finding_count > 0;
         let publication = if stdout_report {
             emit(&report_value).map_err(CheckResultError::from)
-        } else if let (Some(report), Some(stamp)) = (&output.report, &output.stamp) {
+        } else if let (ReportRoute::Files, Some(report), Some(stamp)) = (route, &output.report, &output.stamp) {
             write_json_report_if_changed(report, &report_value)
                 .map(|_| ())
                 .map_err(CheckResultError::from)
@@ -1840,9 +1893,8 @@ where
         }
         Err(observation::BootstrapError::Unavailable(_)) => None,
     };
-    let scope = crate::observation::scope(
-        "CLICOMMON",
-        "rule:observe:spans",
+    let scope = crate::observation::support_scope(
+        crate::observation::SupportSite::Runner,
         "run_check_command",
         &(command_name, debug, default_level, output, std::any::type_name::<Run>()),
     );

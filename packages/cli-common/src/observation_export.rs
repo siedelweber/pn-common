@@ -142,6 +142,7 @@ impl SpanProcessor for Processor {
 }
 
 pub(super) struct Bridge {
+    identity: Option<crate::observation::ExportIdentity>,
     pub(super) meter_provider: SdkMeterProvider,
     tracer_provider: SdkTracerProvider,
     sender: mpsc::SyncSender<Message>,
@@ -156,7 +157,10 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
-    pub(super) fn new(config: ExportConfig) -> Result<Self, crate::observation::BootstrapError> {
+    pub(super) fn new(
+        config: ExportConfig,
+        identity: Option<crate::observation::ExportIdentity>,
+    ) -> Result<Self, crate::observation::BootstrapError> {
         // Acquisition wraps the owned environment buffer immediately; only presence
         // is examined, and dependency builders never see a private header value.
         for signal in ["", "TRACES_", "METRICS_"] {
@@ -182,7 +186,10 @@ impl Bridge {
             .build()
             .map_err(|error| crate::observation::ObserverUnavailable::Exporter(error.to_string()))?;
         let resource = opentelemetry_sdk::Resource::builder_empty()
-            .with_attribute(KeyValue::new("service.name", "peer-network-command"))
+            .with_attribute(KeyValue::new(
+                "service.name",
+                identity.map_or("peer-network-command", |value| value.service),
+            ))
             .build();
         span_exporter.set_resource(&resource);
         let reader = Reader(Arc::new(ManualReader::default()));
@@ -243,6 +250,7 @@ impl Bridge {
             })
             .build();
         Ok(Self {
+            identity,
             meter_provider,
             tracer_provider,
             sender,
@@ -258,10 +266,12 @@ impl Bridge {
     }
 
     pub(super) fn meter(&self) -> opentelemetry::metrics::Meter {
-        self.meter_provider.meter("peer-network-observation")
+        self.meter_provider
+            .meter(self.identity.map_or("peer-network-observation", |value| value.meter_scope))
     }
     pub(super) fn tracer(&self) -> opentelemetry_sdk::trace::SdkTracer {
-        self.tracer_provider.tracer("peer-network-observation")
+        self.tracer_provider
+            .tracer(self.identity.map_or("peer-network-observation", |value| value.tracer_scope))
     }
     // The production adapter receives only a completely serialized, size-checked
     // record. The unrestricted tracing adapter is confined to compatibility tests.
@@ -271,10 +281,22 @@ impl Bridge {
             self.lost.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let mut delivery = self.tracer().start("proposal:observe:export");
-        delivery.set_attribute(KeyValue::new("claim_owner", "PEERNETWORK"));
-        delivery.set_attribute(KeyValue::new("claim_label", "proposal:observe:export"));
-        delivery.set_attribute(KeyValue::new("execution_owner", "CLICOMMON"));
+        let attribution = self.identity.map(|value| value.delivery);
+        let mut delivery = self
+            .tracer()
+            .start(attribution.map_or("proposal:observe:export", |value| value.span_name));
+        delivery.set_attribute(KeyValue::new(
+            "claim_owner",
+            attribution.map_or("PEERNETWORK", |value| value.claim_owner),
+        ));
+        delivery.set_attribute(KeyValue::new(
+            "claim_label",
+            attribution.map_or("proposal:observe:export", |value| value.claim_label),
+        ));
+        delivery.set_attribute(KeyValue::new(
+            "execution_owner",
+            attribution.map_or("CLICOMMON", |value| value.execution_owner),
+        ));
         delivery.set_attribute(KeyValue::new("record.json", record.to_owned()));
         delivery.set_attribute(KeyValue::new(
             "duration_semantics",

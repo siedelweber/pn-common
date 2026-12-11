@@ -746,6 +746,47 @@ pub(crate) mod tests {
         ));
     }
 
+    /// Claim: Each installed support-site table retains its own stable tracing name across two unrelated profiles.
+    /// ´claim:cli:profile-support-callsite´
+    /// ´test:unit:profile-support-callsite´
+    #[test]
+    fn profile_support_callsite() {
+        use tracing_subscriber::prelude::*;
+
+        let first = validate_profile(&PROFILE_A).expect("first synthetic profile");
+        let second = validate_profile(&PROFILE_B).expect("second synthetic profile");
+        let first_sites = super::super::support_callsite::InstalledSites::new(first);
+        let second_sites = super::super::support_callsite::InstalledSites::new(second);
+        let first_observer = super::super::Observation::with_delivery_inner(
+            std::io::sink(),
+            std::sync::Arc::new(super::super::SystemClock(std::time::Instant::now())),
+            None,
+            super::super::QUEUE_RECORDS,
+            false,
+            super::super::OperationCatalogue::new(&[]),
+            Some(first),
+        )
+        .expect("first observer");
+        assert_eq!(first_observer.site_attribution(SupportSite::Status).claim_owner, "SAMPLEA");
+        assert_eq!(
+            first_observer.site_attribution(SupportSite::MetricSummary).claim_label,
+            "claim:sample:work"
+        );
+        tracing::subscriber::with_default(tracing_subscriber::registry(), || {
+            let first_span = first_sites.span(first, SupportSite::CommandScope, "sample_a_entry", Some("run"));
+            let second_span = second_sites.span(second, SupportSite::CommandScope, "sample_b_entry", Some("run"));
+            assert_eq!(first_span.metadata().expect("first span").name(), "sample_a_work");
+            assert_eq!(second_span.metadata().expect("second span").name(), "sample_b_work");
+        });
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(tracing_subscriber::filter::LevelFilter::OFF),
+            || {
+                let filtered = first_sites.span(first, SupportSite::CommandScope, "sample_a_entry", Some("run"));
+                assert!(filtered.is_disabled());
+            },
+        );
+    }
+
     fn checked_change(change: impl FnOnce(&mut ObservationProfile)) -> Result<CheckedProfile, ProfileError> {
         let mut profile = PROFILE_A;
         change(&mut profile);

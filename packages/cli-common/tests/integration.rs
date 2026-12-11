@@ -73,12 +73,12 @@ fn checker_file_role_spellings() {
         stamp.to_str().expect("stamp path"),
     ])
     .expect("renamed pair");
-    let settings = cli_common::DocumentModeSettings {
-        check: true,
-        stdout_report: false,
+    let settings = cli_common::CheckWriteSettings {
+        mode: cli_common::CheckWriteMode::Check,
+        route: cli_common::ReportRoute::Files,
         catalogue: CATALOGUE,
     };
-    let exit = cli_common::run_document_mode("fixture", false, tracing::Level::INFO, settings, &parsed.files, || {
+    let exit = cli_common::run_check_write_command("fixture", false, tracing::Level::INFO, settings, &parsed.files, || {
         Ok::<_, std::io::Error>((serde_json::json!({"findings": ["stale"]}), 1))
     });
     assert_eq!(exit, std::process::ExitCode::from(3));

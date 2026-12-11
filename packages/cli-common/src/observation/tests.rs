@@ -1659,7 +1659,7 @@ fn export_fixture(fail: bool) -> (Arc<crate::observation_export::Bridge>, Arc<Lo
         transport: transport.clone(),
         credential: fixture_string("Authentication", SecretString::from("fixture-private-token")),
     };
-    let mut bridge = crate::observation_export::Bridge::new(config).unwrap();
+    let mut bridge = crate::observation_export::Bridge::new(config, None).unwrap();
     bridge.collection_timeout = Duration::from_secs(600);
     (Arc::new(bridge), transport)
 }
@@ -2154,6 +2154,55 @@ fn profile_span_selection() {
             );
         }
     }
+}
+
+/// Claim: A profile-bound support callsite lends the existing command root and retains its supplied span name.
+/// ´claim:cli:profile-command-handoff´
+/// ´test:unit:profile-command-handoff´
+#[test]
+fn profile_command_handoff() {
+    let checked = validate_profile(&profile::tests::PROFILE_A).expect("synthetic profile");
+    let clock = Arc::new(ManualClock(AtomicU64::new(0)));
+    let capture = Capture::default();
+    let mut observation = Observation::with_delivery_inner(
+        capture.clone(),
+        clock,
+        None,
+        QUEUE_RECORDS,
+        false,
+        OperationCatalogue::new(&[]),
+        Some(checked),
+    )
+    .expect("synthetic observer");
+    observation.full_trace = true;
+    let mut installation =
+        OriginInstallation::from_guard(BootstrapGuard(Some(observation.clone())), json!({"entry":"synthetic"}));
+    let lease = installation.take_root().expect("command root");
+    let root_id = lease.operation.as_ref().expect("root operation").id;
+    let subscriber = tracing_subscriber::registry().with(AccountingLayer(observation.clone(), None));
+    tracing::subscriber::with_default(subscriber, || {
+        let _scope = lease.enter_command_scope("run");
+        let span = tracing::info_span!("synthetic_work", execution_owner = "SAMPLEA", operation = "read");
+        let _entered = span.enter();
+    });
+    lease.finish(Outcome::Success, Value::Null);
+    drop(installation);
+    observation.flush();
+    let rows = captured_records(&capture);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["kind"] == "metering" && row["event_kind"] == "start" && row["operation"] == "Command")
+            .count(),
+        1
+    );
+    assert!(rows.iter().any(|row| row["kind"] == "metering"
+        && row["event_kind"] == "start"
+        && row["operation"] == "Child"
+        && row["parent_id"] == root_id));
+    assert!(
+        rows.iter()
+            .any(|row| row["kind"] == "span_envelope" && row["origin_name"] == "sample_a_work")
+    );
 }
 
 fn fixture_with_catalogue(catalogue: OperationCatalogue) -> (Observation, Arc<ManualClock>, Capture) {

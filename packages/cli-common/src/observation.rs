@@ -26,11 +26,13 @@ use tracing_subscriber::{Layer, layer::Context, prelude::*, registry::LookupSpan
 use crate::observation_metrics::{JsonRecorder, STEMS, estimate};
 
 mod profile;
+mod support_callsite;
 pub use profile::{
     Attribution, CheckedProfile, CoreRoleBindings, DefinitionKey, ExportIdentity, FieldPredicate, InstrumentDefinition,
     InstrumentKind, InstrumentUnit, ObservationProfile, OperationDefinition, OperationDimensions, OperationKey, ProfileError,
     SpanSelection, SupportSite, SupportSiteBinding, validate_profile,
 };
+use support_callsite::InstalledSites;
 
 mod content;
 
@@ -311,6 +313,18 @@ impl Drop for Observing {
 #[must_use]
 pub fn scope(owner: &'static str, label: &'static str, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
     Scope(tracing::info_span!("rule:observe:spans", execution_owner=owner, claim_owner="PEERNETWORK", claim_label=label, source_item=item, arguments=?arguments).entered())
+}
+
+/// Observe a common-owned boundary through the installed support-site binding.
+/// Direct calls without a checked observer retain the ordinary local scope.
+#[must_use]
+pub fn support_scope(site: SupportSite, item: &'static str, arguments: &dyn fmt::Debug) -> Scope {
+    if let Some(observation) = GLOBAL.get()
+        && let (Some(profile), Some(sites)) = (observation.profile, observation.sites.as_deref())
+    {
+        return Scope(sites.span_with_args(profile, site, item, None, Some(arguments)).entered());
+    }
+    scope("CLICOMMON", "rule:observe:spans", item, arguments)
 }
 
 /// Synchronous span lifetime; never retain this guard across suspension.
@@ -623,7 +637,18 @@ impl RootLease<'_> {
             observation: Arc::as_ptr(&operation.observation.next_id) as usize,
             root_id: operation.id,
         };
-        let span = with_root_handoff(ticket, || command_scope_span(command_name));
+        let span = with_root_handoff(ticket, || {
+            if let (Some(profile), Some(sites)) = (operation.observation.profile, operation.observation.sites.as_deref()) {
+                sites.span(
+                    profile,
+                    SupportSite::CommandScope,
+                    "run_stdout_json_command_from_origin",
+                    Some(command_name),
+                )
+            } else {
+                command_scope_span(command_name)
+            }
+        });
         Scope(span.entered())
     }
 }
@@ -748,6 +773,7 @@ pub struct Observation {
     next_id: Arc<AtomicU64>,
     bridge: Option<Arc<crate::observation_export::Bridge>>,
     profile: Option<CheckedProfile>,
+    sites: Option<Arc<InstalledSites>>,
 }
 
 #[cfg(test)]
@@ -927,6 +953,30 @@ impl Delivery {
 }
 
 impl Observation {
+    fn site_attribution(&self, site: SupportSite) -> Attribution {
+        if let Some(profile) = self.profile {
+            return profile
+                .source()
+                .sites
+                .iter()
+                .find(|binding| binding.site == site)
+                .expect("validated support site")
+                .attribution;
+        }
+        let label = match site {
+            SupportSite::Status => "dec:observe:sinks",
+            SupportSite::MetricSummary => "conv:observe:metrics",
+            SupportSite::ExportDelivery => "proposal:observe:export",
+            _ => "rule:observe:spans",
+        };
+        Attribution {
+            execution_owner: "CLICOMMON",
+            claim_owner: "PEERNETWORK",
+            claim_label: label,
+            span_name: label,
+        }
+    }
+
     fn recorder_for(
         bridge: Option<&Arc<crate::observation_export::Bridge>>,
         catalogue: OperationCatalogue,
@@ -1078,6 +1128,7 @@ impl Observation {
             next_id: Arc::new(AtomicU64::new(1)),
             bridge,
             profile,
+            sites: profile.map(|profile| Arc::new(InstalledSites::new(profile))),
         })
     }
 
@@ -1238,6 +1289,7 @@ impl Observation {
         let attempted = self.attempted.load(Ordering::Acquire);
         let in_flight = u64::from(*publication);
         let undelivered = attempted.saturating_sub(delivered.saturating_add(lost).saturating_add(in_flight));
+        let attribution = self.site_attribution(SupportSite::Status);
         let record = json!({"kind":"observation_status","availability":"enabled",
             "level":if self.full_trace {"trace"} else {"default"},
             "count_scope":"completed records at cutoff; status excluded; one reserved publication may finish around status",
@@ -1246,7 +1298,7 @@ impl Observation {
             "drain_timeouts":self.drain_timeouts.load(Ordering::Relaxed),
             "drain_unavailable":self.drain_unavailable.load(Ordering::Relaxed),
             "drain_deadline_milliseconds":millis,"process_id":process_environment_selection().value(std::process::id()),"timestamp":self.clock.utc(),
-            "claim_owner":"PEERNETWORK","claim_label":"dec:observe:sinks","execution_owner":"CLICOMMON"});
+            "claim_owner":attribution.claim_owner,"claim_label":attribution.claim_label,"execution_owner":attribution.execution_owner});
         #[cfg(feature = "observation-test-hook")]
         let record = {
             let mut record = record;
@@ -1349,11 +1401,13 @@ impl Observation {
         if let Some(bridge) = &self.bridge {
             bridge.flush();
             let failures = bridge.failures.try_lock().ok().map(|values| values.clone());
-            self.emit(json!({"kind":"export_summary","claim_owner":"PEERNETWORK","claim_label":"proposal:observe:export","execution_owner":"CLICOMMON","lost_exports":bridge.lost.load(Ordering::Relaxed),"failures":failures}));
+            let attribution = self.site_attribution(SupportSite::ExportDelivery);
+            self.emit(json!({"kind":"export_summary","claim_owner":attribution.claim_owner,"claim_label":attribution.claim_label,"execution_owner":attribution.execution_owner,"lost_exports":bridge.lost.load(Ordering::Relaxed),"failures":failures}));
         }
+        let attribution = self.site_attribution(SupportSite::MetricSummary);
         self.emit(
-            json!({"kind":"metric_summary","claim_owner":"PEERNETWORK","claim_label":"conv:observe:metrics",
-            "execution_owner":"CLICOMMON","metrics":self.recorder.snapshot(self.full_trace)}),
+            json!({"kind":"metric_summary","claim_owner":attribution.claim_owner,"claim_label":attribution.claim_label,
+            "execution_owner":attribution.execution_owner,"metrics":self.recorder.snapshot(self.full_trace)}),
         );
     }
 }
@@ -1936,7 +1990,7 @@ fn legacy_span_identity(
                 | "run_no_stdout_command"
                 | "run_no_stdout_command_async"
                 | "run_check_command"
-                | "run_document_mode"
+                | "run_check_write_command"
                 | "execute"
         )
     );
@@ -2006,7 +2060,13 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                 self.0.loss_causes.note(&self.0.lost, 3);
                 return;
             }
-            let adopted_root_id = (attributes.metadata().callsite() == Identifier(&COMMAND_SCOPE_CALLSITE))
+            let command_scope = attributes.metadata().callsite() == Identifier(&COMMAND_SCOPE_CALLSITE)
+                || self
+                    .0
+                    .sites
+                    .as_ref()
+                    .is_some_and(|sites| sites.is_site(SupportSite::CommandScope, &attributes.metadata().callsite()));
+            let adopted_root_id = command_scope
                 .then(|| {
                     ROOT_HANDOFF.with(|slot| {
                         let ticket = slot.get()?;
@@ -2135,8 +2195,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                 }
             }
         }
-        self.0.emit(json!({"kind":"trace","claim_owner":"PEERNETWORK","claim_label":"rule:observe:spans","execution_owner":"CLICOMMON",
-            "origin":event.metadata().target(),"name":"rule:observe:spans","origin_name":event.metadata().name(),"level":event.metadata().level().as_str(),"fields":fields.0,"spans":spans}));
+        let attribution = self.0.site_attribution(SupportSite::TraceEnvelope);
+        self.0.emit(json!({"kind":"trace","claim_owner":attribution.claim_owner,"claim_label":attribution.claim_label,"execution_owner":attribution.execution_owner,
+            "origin":event.metadata().target(),"name":attribution.span_name,"origin_name":event.metadata().name(),"level":event.metadata().level().as_str(),"fields":fields.0,"spans":spans}));
     }
     /// Justified: This observation or protected-carrier primitive executes inside the explicit operation and delivery machinery; instrumenting it recursively would make observation observe itself.
     /// Coverage exception for (´[PEERNETWORK-rule:observe:spans]´); the checked operation registry binds this item to its enclosing boundary and executed witness.
@@ -2171,8 +2232,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for AccountingLayer {
                 self.0.loss_causes.note(&self.0.lost, 3);
                 return;
             }
-            self.0.emit(json!({"kind":"span_envelope","claim_owner":"PEERNETWORK","claim_label":"rule:observe:spans","execution_owner":"CLICOMMON",
-                "name":"rule:observe:spans","origin_name":span.name(),"fields":account.fields.0,"duration_seconds":self.0.clock.elapsed().checked_sub(account.started).map(|d|d.as_secs_f64()),"outcome":"unobservable; explicit operation completion is authoritative"}));
+            let attribution = self.0.site_attribution(SupportSite::TraceEnvelope);
+            self.0.emit(json!({"kind":"span_envelope","claim_owner":attribution.claim_owner,"claim_label":attribution.claim_label,"execution_owner":attribution.execution_owner,
+                "name":attribution.span_name,"origin_name":span.name(),"fields":account.fields.0,"duration_seconds":self.0.clock.elapsed().checked_sub(account.started).map(|d|d.as_secs_f64()),"outcome":"unobservable; explicit operation completion is authoritative"}));
         }
     }
 }
@@ -2288,7 +2350,7 @@ pub fn bootstrap_with_export(
     let policy = configured_policy()?;
     let started = Instant::now();
     let bridge = if enabled && policy != EmissionPolicy::Off {
-        Some(Arc::new(crate::observation_export::Bridge::new(config)?))
+        Some(Arc::new(crate::observation_export::Bridge::new(config, None)?))
     } else {
         None
     };
@@ -2333,7 +2395,7 @@ pub fn bootstrap_profile_with_export(
     let profile = validate_profile(source)?;
     let policy = configured_policy()?;
     let bridge = if enabled && policy != EmissionPolicy::Off {
-        Some(Arc::new(crate::observation_export::Bridge::new(config)?))
+        Some(Arc::new(crate::observation_export::Bridge::new(config, Some(source.export))?))
     } else {
         None
     };

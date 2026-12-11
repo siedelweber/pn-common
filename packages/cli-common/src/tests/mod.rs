@@ -90,7 +90,7 @@ fn host_result_io_reaches_one_error_and_root() {
             |_| panic!("unexpected control record"),
             |_: &u8| Err(io::Error::other("host-io-sentinel")),
             |()| Ok::<u8, &str>(1),
-            crate::ResultIoRoute::Host,
+            crate::ResultIoRoute::EnvironmentGuarded(pn_environment_context::process_environment_selection()),
         )
     });
     assert_eq!(exit, CommandExit::Failure.exit_code());
@@ -129,12 +129,18 @@ fn host_control_io_failure() {
             || None,
             |_| Ok(Some(installed)),
             || {},
-            |record| crate::emit_host_control_record_with(record, |_| Err(io::Error::other("control-io-sentinel"))),
+            |record| {
+                crate::emit_guarded_control_record_with(
+                    record,
+                    |_| Err(io::Error::other("control-io-sentinel")),
+                    pn_environment_context::process_environment_selection(),
+                )
+            },
             |_: &u8| panic!("refusal emitted a result"),
             |()| -> crate::OriginCallbackOutcome<u8, &str> {
                 crate::OriginCallbackOutcome::TerminalRefusal(ControlPlaneRecord::usage_error("fixture", "refused"))
             },
-            crate::ResultIoRoute::Host,
+            crate::ResultIoRoute::EnvironmentGuarded(pn_environment_context::process_environment_selection()),
         )
     });
     assert_eq!(exit, CommandExit::Usage.exit_code());
@@ -171,10 +177,16 @@ fn host_help_io_failure() {
             || None,
             |_| Ok(Some(installed)),
             || {},
-            |record| crate::emit_host_control_record_with(record, |_| Err(io::Error::other("help-io-sentinel"))),
+            |record| {
+                crate::emit_guarded_control_record_with(
+                    record,
+                    |_| Err(io::Error::other("help-io-sentinel")),
+                    pn_environment_context::process_environment_selection(),
+                )
+            },
             |_: &u8| panic!("terminal emitted an output"),
             |()| -> Result<u8, &str> { panic!("terminal ran the callback") },
-            crate::ResultIoRoute::Host,
+            crate::ResultIoRoute::EnvironmentGuarded(pn_environment_context::process_environment_selection()),
         )
     });
     assert_eq!(exit, CommandExit::Failure.exit_code());
