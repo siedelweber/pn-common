@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The entry selects a declared checkout, cache and output root before isolating the gate.
+# The entry selects a declared checkout, Cargo home, tools and output root before isolating the gate.
 set -u
 TIMEFORMAT=$'OWN-TIME user=%3U sys=%3S'
 
@@ -10,14 +10,156 @@ if [[ ${1:-} == --launch || ${1:-} == --probe-env || ${1:-} == --probe-outside-p
         printf 'ENTRY-REFUSAL checkout or absolute output root absent\n' >&2
         exit 2
     fi
-    if [[ ! -d $HOME/.cargo ]]; then
-        printf 'ENTRY-REFUSAL declared Cargo home absent\n' >&2
+    if [[ -z ${HOME:-} ]]; then
+        printf 'ENTRY-REFUSAL HOME is absent\n' >&2
         exit 2
     fi
-    linter=${LINTER_BIN:-}
-    if [[ $linter != /* || ! -x $linter ]]; then
-        printf 'ENTRY-REFUSAL executable LINTER_BIN absent\n' >&2
+    resolved_selection() {
+        local value=$1 label=$2 resolved
+        if ! resolved=$(realpath -e -- "$value" 2>/dev/null); then
+            printf 'ENTRY-REFUSAL %s cannot resolve\n' "$label" >&2
+            return 2
+        fi
+        printf '%s\n' "$resolved"
+    }
+    cargo_home=${PN_COMMON_CARGO_HOME-$HOME/.cargo}
+    if [[ $cargo_home != /* ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is empty or relative\n' >&2
         exit 2
+    fi
+    if [[ ! -d $cargo_home ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is absent\n' >&2
+        exit 2
+    fi
+    if [[ ! -x $cargo_home ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is not searchable\n' >&2
+        exit 2
+    fi
+    cargo_real=$(resolved_selection "$cargo_home" PN_COMMON_CARGO_HOME) || exit 2
+    home_real=$(resolved_selection "$HOME" HOME) || exit 2
+    output_real=$(resolved_selection "$output" 'output root') || exit 2
+    if [[ $cargo_real == / ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is filesystem root\n' >&2
+        exit 2
+    fi
+    if [[ $cargo_real == "$home_real" ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is HOME\n' >&2
+        exit 2
+    fi
+    if [[ $home_real == "$cargo_real"/* ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME contains HOME\n' >&2
+        exit 2
+    fi
+    if [[ $root == "$cargo_real" || $root == "$cargo_real"/* ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME contains checkout\n' >&2
+        exit 2
+    fi
+    if [[ $output_real == "$cargo_real" || $output_real == "$cargo_real"/* ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME contains output root\n' >&2
+        exit 2
+    fi
+    if [[ ! -w $cargo_home ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_CARGO_HOME is not writable\n' >&2
+        exit 2
+    fi
+    toolchain_bin=${PN_COMMON_TOOLCHAIN_BIN-/usr/local/bin}
+    if [[ $toolchain_bin != /* ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN is empty or relative\n' >&2
+        exit 2
+    fi
+    if [[ ! -d $toolchain_bin ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN is absent\n' >&2
+        exit 2
+    fi
+    if [[ ! -x $toolchain_bin ]]; then
+        printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN is not searchable\n' >&2
+        exit 2
+    fi
+    toolchain_real=$(resolved_selection "$toolchain_bin" PN_COMMON_TOOLCHAIN_BIN) || exit 2
+    tool_programs=(cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy)
+    tool_resolved=()
+    for program in "${tool_programs[@]}"; do
+        path=$toolchain_bin/$program
+        if [[ ! -e $path ]]; then
+            printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s is absent\n' "$program" >&2
+            exit 2
+        fi
+        if [[ ! -f $path || ! -x $path ]]; then
+            printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s is not executable\n' "$program" >&2
+            exit 2
+        fi
+        hop=$toolchain_real/$program
+        hops=0
+        while [[ -L $hop ]]; do
+            hops=$((hops + 1))
+            if (( hops > 40 )); then
+                printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s link exceeds 40 hops\n' "$program" >&2
+                exit 2
+            fi
+            if ! target=$(readlink -- "$hop"); then
+                printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s link cannot resolve\n' "$program" >&2
+                exit 2
+            fi
+            if [[ $target == /* ]]; then
+                case $target in
+                    /usr/*|/var/usrlocal/*|/bin/*|/lib/*|/lib64/*) hop=$target; break ;;
+                    *) printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s absolute link outside system binds\n' "$program" >&2; exit 2 ;;
+                esac
+            fi
+            if ! next=$(realpath -m -s -- "$(dirname -- "$hop")/$target" 2>/dev/null); then
+                printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s link cannot resolve\n' "$program" >&2
+                exit 2
+            fi
+            case $next in
+                "$toolchain_real"/*) hop=$next ;;
+                *) printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s relative link leaves selected directory\n' "$program" >&2; exit 2 ;;
+            esac
+        done
+        resolved=$(resolved_selection "$path" "PN_COMMON_TOOLCHAIN_BIN $program") || exit 2
+        case $resolved in
+            "$toolchain_real"/*|/usr/*|/var/usrlocal/*|/bin/*|/lib/*|/lib64/*) ;;
+            *) printf 'ENTRY-REFUSAL PN_COMMON_TOOLCHAIN_BIN %s resolves outside sandbox binds\n' "$program" >&2; exit 2 ;;
+        esac
+        tool_resolved+=("$program=$resolved")
+    done
+    rustup_home=${PN_COMMON_RUSTUP_HOME-}
+    rustup_bind=()
+    rustup_env=()
+    rustup_real=none
+    if [[ -n ${PN_COMMON_RUSTUP_HOME+x} ]]; then
+        if [[ $rustup_home != /* ]]; then
+            printf 'ENTRY-REFUSAL PN_COMMON_RUSTUP_HOME is empty or relative\n' >&2
+            exit 2
+        fi
+        if [[ ! -d $rustup_home ]]; then
+            printf 'ENTRY-REFUSAL PN_COMMON_RUSTUP_HOME is absent\n' >&2
+            exit 2
+        fi
+        if [[ ! -x $rustup_home ]]; then
+            printf 'ENTRY-REFUSAL PN_COMMON_RUSTUP_HOME is not searchable\n' >&2
+            exit 2
+        fi
+        rustup_real=$(resolved_selection "$rustup_home" PN_COMMON_RUSTUP_HOME) || exit 2
+        rustup_bind=(--ro-bind "$rustup_home" /toolchain/rustup)
+        rustup_env=(--setenv RUSTUP_HOME /toolchain/rustup)
+    fi
+    linter=${LINTER_BIN:-}
+    if [[ $linter != /* ]]; then
+        printf 'ENTRY-REFUSAL LINTER_BIN is empty or relative\n' >&2
+        exit 2
+    fi
+    if [[ ! -f $linter ]]; then
+        printf 'ENTRY-REFUSAL LINTER_BIN is absent\n' >&2
+        exit 2
+    fi
+    if [[ ! -x $linter ]]; then
+        printf 'ENTRY-REFUSAL LINTER_BIN is not executable\n' >&2
+        exit 2
+    fi
+    linter_real=$(resolved_selection "$linter" LINTER_BIN) || exit 2
+    linter_provenance=()
+    if [[ -f $linter.provenance ]]; then
+        linter_provenance=(--ro-bind "$linter.provenance" /tooling/superloop-lint.provenance)
     fi
     commit=$(git rev-parse HEAD) || exit 2
     if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
@@ -33,16 +175,26 @@ if [[ ${1:-} == --launch || ${1:-} == --probe-env || ${1:-} == --probe-outside-p
         --probe-symlink-path) ln -sfn /cargo "$output/observations-link"; extra=(--setenv PN_OBSERVE_ARTIFACT_DIR /output/observations-link) ;;
         --probe-read) inner=--probe-read-inside; extra=(--setenv PN_PROBE_PATH "${3:-/var/home/unavailable}") ;;
     esac
+    printf 'LAUNCH-CARGO-HOME host=%s real=%s inside=/cargo\n' "$cargo_home" "$cargo_real"
+    printf 'LAUNCH-TOOLCHAIN-BIN host=%s real=%s inside=/toolchain/bin\n' "$toolchain_bin" "$toolchain_real"
+    for resolved in "${tool_resolved[@]}"; do printf 'LAUNCH-TOOL host=%s\n' "$resolved"; done
+    rustup_inside=none
+    if [[ -n $rustup_home ]]; then rustup_inside=/toolchain/rustup; fi
+    printf 'LAUNCH-RUSTUP-HOME host=%s real=%s inside=%s\n' "${rustup_home:-none}" "$rustup_real" "$rustup_inside"
+    printf 'LAUNCH-LINTER host=%s real=%s inside=/tooling/superloop-lint\n' "$linter" "$linter_real"
     exec bwrap --die-with-parent --new-session --unshare-net --unshare-pid --unshare-uts --unshare-ipc \
         --clearenv --ro-bind /usr /usr --dir /var --ro-bind /var/usrlocal /var/usrlocal \
         --ro-bind /etc /etc --ro-bind /sys /sys \
         --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-        --bind "$root" /work --bind "$HOME/.cargo" /cargo --bind "$output" /output \
+        --dir /toolchain --dir /tooling \
+        --bind "$root" /work --bind "$cargo_home" /cargo --bind "$output" /output \
+        --ro-bind "$toolchain_bin" /toolchain/bin "${rustup_bind[@]}" \
+        --ro-bind "$linter" /tooling/superloop-lint "${linter_provenance[@]}" \
         --proc /proc --dev /dev --tmpfs /tmp --setenv HOME /work --setenv CARGO_HOME /cargo \
         --setenv CARGO_TARGET_DIR /output/target --setenv TMPDIR /tmp \
-        --setenv RUSTC /usr/local/bin/rustc --setenv RUSTDOC /usr/local/bin/rustdoc \
-        --setenv LINTER_BIN "$linter" \
-        --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv LANG C.UTF-8 \
+        --setenv RUSTC /toolchain/bin/rustc --setenv RUSTDOC /toolchain/bin/rustdoc \
+        --setenv LINTER_BIN /tooling/superloop-lint "${rustup_env[@]}" \
+        --setenv PATH /toolchain/bin:/usr/bin:/bin --setenv LANG C.UTF-8 \
         --setenv PN_COMMON_ISOLATED yes --setenv PN_OBSERVE_ARTIFACT_DIR /output/observations \
         "${extra[@]}" --chdir /work /usr/bin/bash ci/check.sh "$inner"
 fi
@@ -76,6 +228,7 @@ source ci/gate_resources.sh
 commit=$(git rev-parse HEAD) || exit 2
 printf 'COMMIT=%s\n' "$commit"
 printf 'ISOLATION=filesystem-allowlist,network-disabled checkout=/work cache=/cargo output=/output\n'
+printf 'CARGO_HOME=%s TOOLCHAIN_BIN=%s RUSTC=%s RUSTDOC=%s RUSTUP_HOME=%s LINTER_BIN=%s\n' "$CARGO_HOME" /toolchain/bin "$RUSTC" "$RUSTDOC" "${RUSTUP_HOME:-none}" "$LINTER_BIN"
 printf 'LINTER_BIN=%s\n' "$LINTER_BIN"
 printf 'LINTER_VERSION=%s\n' "$("$LINTER_BIN" --version 2>&1)"
 if [[ -f $LINTER_BIN.provenance ]]; then
@@ -122,6 +275,7 @@ if [[ $failed == 0 ]]; then
 fi
 if [[ $failed == 0 ]]; then step discipline python3 -B ci/discipline.py; fi
 if [[ $failed == 0 ]]; then step feature-guard python3 -B ci/testkit_guard.py /output/resolution.json; fi
+if [[ $failed == 0 ]]; then step launcher-controls bash ci/launcher_settings_controls.sh; fi
 if [[ $failed == 0 ]]; then step boundary-controls python3 -B ci/discipline.py --controls; fi
 if [[ $failed == 0 ]]; then step network-control /usr/bin/bash -c 'route=$(python3 -B -c "import socket; connection=socket.socket(); print(connection.connect_ex((\"1.1.1.1\",443)))"); curl --noproxy "*" -kfsS --connect-timeout 2 --max-time 3 https://1.1.1.1/ > /output/network-probe.body 2> /output/network-probe.error; status=$?; if [[ $status == 7 && ( $route == 101 || $route == 113 ) ]]; then printf "NETWORK-PROBE refusal=network-unreachable socket-errno=%s curl-status=%s\n" "$route" "$status"; else cat /output/network-probe.error; printf "NETWORK-PROBE unexpected socket-errno=%s curl-status=%s\n" "$route" "$status"; exit 2; fi'; fi
 # (´[PNCOMMON-rule:practice:linter-release]´) The caller supplies LINTER_BIN; the entry checks it and records its version and available provenance.
