@@ -1,6 +1,6 @@
 # Extraction design · `guide:common:extraction-design`
 
-**Goal (One-way support)** · `goal:common:design` Three support packages provide command observation, guarded environment values and test runners to consumers without acquiring consumer packages or generated inputs (`inv:common:dependency-direction`).
+**Goal (One-way support)** · `goal:common:design` Three support packages provide command observation, guarded environment values and test runners to consumers without acquiring consumer packages or generated inputs (`inv:common:dependency-direction`). The [PostgreSQL design](postgresql.md) proposes a further support package; it does not expand the implemented package set (`guide:common:postgresql-design`).
 
 **Argument (Direction)** · `arg:common:direction` A normal, development or build edge back to any repository that depends on pn-common closes the release graph in practice. The same is true of a consumer-owned generator or runtime test input even when Cargo reports no reverse package edge. Local support declarations carry their own reasons and do not adopt external policy (`dec:common:dependency-direction`).
 
