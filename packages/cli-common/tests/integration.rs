@@ -22,6 +22,7 @@ use cli_common::{
     OriginCallbackOutcome, OriginPreparation, emit, parse_args_from,
 };
 use serde::Serialize;
+use std::io::{BufRead, Read};
 
 mod support_profile;
 const CATALOGUE: &cli_common::observation::ObservationProfile = &support_profile::PROFILE;
@@ -212,4 +213,109 @@ fn callback_terminal_refusal_output() {
             assert!(String::from_utf8_lossy(&result.stderr).contains("target_not_empty"));
         }
     }
+}
+
+/// A guarded origin callback keeps its guarded route for a refusal, a success and a failed result write.
+/// ´test:integration:guarded-callback-terminal-refusal´
+#[test]
+fn guarded_callback_terminal_refusal() {
+    if let Some(mode) = std::env::var_os("PN_GUARDED_OUTCOME_CHILD") {
+        cli_common::observation::select_process_policy().expect("valid child observation policy");
+        let exit = cli_common::run_guarded_stdout_json_command_from_origin_with_load_outcome(
+            cli_common::observation::EntryOrigin::capture(CATALOGUE),
+            "guarded-fixture",
+            cli_common::GuardedRunnerSettings {
+                debug: false,
+                default_level: tracing::Level::INFO,
+                selection: pn_environment_context::process_environment_selection(),
+            },
+            |_| OriginPreparation::Continue {
+                context: (),
+                arguments: serde_json::json!({"command":"guarded-fixture"}),
+            },
+            || {},
+            |()| -> OriginCallbackOutcome<serde_json::Value, std::io::Error> {
+                if mode == "refusal" {
+                    OriginCallbackOutcome::TerminalRefusal(ControlPlaneRecord::usage_error("guarded-fixture", "target_not_empty"))
+                } else {
+                    if mode == "write_failure" {
+                        std::io::stdin()
+                            .read_to_end(&mut Vec::new())
+                            .expect("parent closes stdin before publication");
+                    }
+                    OriginCallbackOutcome::Success(serde_json::json!({"ok":true}))
+                }
+            },
+        );
+        assert_eq!(
+            exit,
+            if mode == "refusal" {
+                CommandExit::Usage
+            } else if mode == "write_failure" {
+                CommandExit::Failure
+            } else {
+                CommandExit::Success
+            }
+            .exit_code()
+        );
+        return;
+    }
+    for mode in ["refusal", "success"] {
+        let result = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .arg("--exact")
+            .arg("guarded_callback_terminal_refusal")
+            .arg("--nocapture")
+            .env("PN_GUARDED_OUTCOME_CHILD", mode)
+            .env_remove("PN_OBSERVE_DISABLE")
+            .env_remove("PN_OBSERVE_LEVEL")
+            .output()
+            .expect("child test");
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        if mode == "refusal" {
+            assert!(
+                !stdout
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .any(|row| row.is_object())
+            );
+            assert!(stderr.contains("target_not_empty"), "{stderr}");
+        } else {
+            assert!(
+                stdout
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .any(|row| row["ok"] == true)
+            );
+            assert!(!stderr.contains("target_not_empty"), "{stderr}");
+        }
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("--exact")
+        .arg("guarded_callback_terminal_refusal")
+        .arg("--nocapture")
+        .env("PN_GUARDED_OUTCOME_CHILD", "write_failure")
+        .env_remove("PN_OBSERVE_DISABLE")
+        .env_remove("PN_OBSERVE_LEVEL")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("child test");
+    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut banner = String::new();
+    while !banner.contains("running 1 test") {
+        assert_ne!(
+            stdout.read_line(&mut banner).expect("test harness banner"),
+            0,
+            "test harness ended before its banner"
+        );
+    }
+    drop(stdout);
+    drop(child.stdin.take());
+    let result = child.wait_with_output().expect("failed-write child");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("failed to publish command result"), "{stderr}");
+    assert!(!stderr.contains("failed to write JSON to stdout"), "{stderr}");
 }

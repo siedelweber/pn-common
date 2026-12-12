@@ -1381,6 +1381,31 @@ where
     Load: FnOnce(),
     Run: FnOnce(Context) -> Result<Output, CommandError>,
 {
+    run_guarded_stdout_json_command_from_origin_with_load_outcome(origin, command_name, settings, prepare, load, |context| {
+        run(context).into()
+    })
+}
+
+/// Execute a guarded origin command with an explicit post-dispatch terminal refusal option.
+/// This guarded counterpart of [`run_stdout_json_command_from_origin_with_load_outcome`] keeps
+/// environment parsing, guarded control delivery and guarded result publication.
+/// Justified: This entry-origin adapter hands the accepted load to the existing command root.
+/// Coverage exception for (´rule:cli:span-coverage´); the runner-order control witnesses the enclosing command operation.
+pub fn run_guarded_stdout_json_command_from_origin_with_load_outcome<Context, Output, CommandError, Prepare, Load, Run>(
+    origin: observation::EntryOrigin,
+    command_name: &str,
+    settings: GuardedRunnerSettings,
+    prepare: Prepare,
+    load: Load,
+    run: Run,
+) -> ExitCode
+where
+    Output: serde::Serialize,
+    CommandError: std::fmt::Display,
+    Prepare: FnOnce(EnvironmentParse) -> OriginPreparation<Context>,
+    Load: FnOnce(),
+    Run: FnOnce(Context) -> OriginCallbackOutcome<Output, CommandError>,
+{
     let GuardedRunnerSettings {
         debug,
         default_level,
